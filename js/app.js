@@ -27,6 +27,8 @@
     notifiedKeys: new Set(),
     deferredInstallPrompt: null,
     modalManualQueuePicked: false,
+    manualSlots: new Array(48).fill(false),
+    manualDragPaintValue: null,
   };
 
   // ---------- Utilities ----------
@@ -198,13 +200,34 @@
   }
 
   // ---------- Storage & URL Sync ----------
+  function normalizeFavorite(f, fallbackId) {
+    const isManual = f.mode === 'manual' || f.m === 'manual';
+    const rawCi = f.customIntervals || f.ci || [];
+    const customIntervals = Array.isArray(rawCi)
+      ? rawCi.filter((p) => Array.isArray(p) && p.length === 2 && /^\d{2}:\d{2}$/.test(p[0]) && /^\d{2}:\d{2}$/.test(p[1]))
+      : [];
+    const queue = SUBQUEUES.includes(f.queue || f.q) ? (f.queue || f.q) : '1.1';
+    return {
+      id: f.id || fallbackId,
+      emoji: f.emoji || f.e || (isManual ? '🛠️' : '🏠'),
+      name: String(f.name || f.n || (isManual ? 'Мій графік' : `Черга ${queue}`)).slice(0, 40),
+      address: String(f.address || f.a || '').slice(0, 120),
+      mode: isManual ? 'manual' : 'queue',
+      queue,
+      customIntervals,
+    };
+  }
+
   function loadFavorites() {
     try {
       const raw = localStorage.getItem(STORAGE_FAVS);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) {
-          state.favorites = parsed.slice(0, MAX_FAVORITES).filter((f) => SUBQUEUES.includes(f.queue));
+          state.favorites = parsed
+            .slice(0, MAX_FAVORITES)
+            .filter((f) => f && (f.mode === 'manual' || SUBQUEUES.includes(f.queue)))
+            .map((f, idx) => normalizeFavorite(f, `fav-load-${idx}`));
         }
       }
     } catch {
@@ -220,14 +243,8 @@
         if (Array.isArray(imported) && imported.length > 0) {
           const valid = imported
             .slice(0, MAX_FAVORITES)
-            .filter((f) => f && SUBQUEUES.includes(f.q || f.queue))
-            .map((f, idx) => ({
-              id: `imp-${Date.now()}-${idx}`,
-              emoji: f.e || f.emoji || '🏠',
-              name: String(f.n || f.name || `Адреса ${idx + 1}`).slice(0, 40),
-              address: String(f.a || f.address || '').slice(0, 120),
-              queue: f.q || f.queue,
-            }));
+            .filter((f) => f && (f.m === 'manual' || f.mode === 'manual' || SUBQUEUES.includes(f.q || f.queue)))
+            .map((f, idx) => normalizeFavorite(f, `imp-${Date.now()}-${idx}`));
           if (valid.length) {
             if (state.favorites.length === 0 || confirm(`Завантажити ${valid.length} обраних адрес із посилання? (Поточний список буде замінено)`)) {
               state.favorites = valid;
@@ -244,15 +261,9 @@
       const q = params.get('q');
       const name = (params.get('name') || `Черга ${q}`).slice(0, 40);
       const addr = (params.get('addr') || '').slice(0, 120);
-      const exists = state.favorites.some((f) => f.queue === q && f.name === name);
+      const exists = state.favorites.some((f) => f.mode !== 'manual' && f.queue === q && f.name === name);
       if (!exists && state.favorites.length < MAX_FAVORITES) {
-        state.favorites.unshift({
-          id: `url-${Date.now()}`,
-          emoji: '📍',
-          name,
-          address: addr,
-          queue: q,
-        });
+        state.favorites.unshift(normalizeFavorite({ emoji: '📍', name, address: addr, queue: q, mode: 'queue' }, `url-${Date.now()}`));
         saveFavorites();
         showToast(`Додано за посиланням: ${name} (${q})`);
       }
@@ -268,15 +279,19 @@
     const count = state.favorites.length;
     $('#fav-count-pill').textContent = `${count}/${MAX_FAVORITES}`;
     const addBtn = $('#btn-add-fav');
+    const manualBtn = $('#btn-add-manual');
     if (addBtn) {
       addBtn.disabled = count >= MAX_FAVORITES;
       addBtn.textContent = count >= MAX_FAVORITES ? 'Макс. 5 із 5' : `+ Додати (${count}/${MAX_FAVORITES})`;
+    }
+    if (manualBtn) {
+      manualBtn.disabled = count >= MAX_FAVORITES;
     }
     renderQuickQueueBar();
   }
 
   function renderQuickQueueBar() {
-    const addedQueues = new Set(state.favorites.map((f) => f.queue));
+    const addedQueues = new Set(state.favorites.filter((f) => f.mode !== 'manual').map((f) => f.queue));
 
     const html = SUBQUEUES.map((sq) => {
       const added = addedQueues.has(sq);
@@ -345,9 +360,48 @@
     return intervals.reduce((acc, [s, e]) => acc + Math.max(0, timeToMin(e) - timeToMin(s)), 0);
   }
 
-  function computeLiveStatus(queue) {
+  function slotsToIntervals(slots) {
+    const out = [];
+    let start = null;
+    for (let i = 0; i < 48; i++) {
+      if (slots[i] && start === null) start = i * 30;
+      else if (!slots[i] && start !== null) {
+        out.push([minToTime(start), minToTime(i * 30)]);
+        start = null;
+      }
+    }
+    if (start !== null) out.push([minToTime(start), '24:00']);
+    return out;
+  }
+
+  function parseManualIntervalsText(text) {
+    const matches = [...String(text || '').matchAll(/(\d{1,2}):(\d{2})\s*[\-–—−]\s*(\d{1,2}):(\d{2})/g)];
+    const raw = [];
+    for (const m of matches) {
+      const sm = Number(m[1]) * 60 + Number(m[2]);
+      let em = Number(m[3]) * 60 + Number(m[4]);
+      if (em === 0 && sm > 0) em = 1440;
+      if (sm >= 0 && em > sm && em <= 1440) raw.push([sm, em]);
+    }
+    raw.sort((a, b) => a[0] - b[0]);
+    const merged = [];
+    for (const [s, e] of raw) {
+      if (merged.length && s <= merged[merged.length - 1][1]) {
+        merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], e);
+      } else {
+        merged.push([s, e]);
+      }
+    }
+    return merged.map(([s, e]) => [minToTime(s), minToTime(e)]);
+  }
+
+  function getIntervalsForFav(dateStr, fav) {
+    if (fav.mode === 'manual') return fav.customIntervals || [];
+    return getIntervalsFor(dateStr, fav.queue);
+  }
+
+  function computeLiveStatusForIntervals(todayIntervals, tomorrowIntervals) {
     const now = getKyivNow();
-    const todayIntervals = getIntervalsFor(now.dateStr, queue);
     if (todayIntervals === null) {
       return { known: false, isOff: false, nextEventText: 'Немає даних на сьогодні', secondsLeft: null };
     }
@@ -359,13 +413,9 @@
       if (nowSec >= sSec && nowSec < eSec) {
         let targetSec = eSec;
         let targetTime = e;
-        if (e === '24:00') {
-          const tmrStr = state.schedule?.tomorrow;
-          const tmrIntervals = tmrStr ? getIntervalsFor(tmrStr, queue) : null;
-          if (tmrIntervals && tmrIntervals.length && tmrIntervals[0][0] === '00:00') {
-            targetSec = 86400 + timeToMin(tmrIntervals[0][1]) * 60;
-            targetTime = `завтра ${tmrIntervals[0][1]}`;
-          }
+        if (e === '24:00' && tomorrowIntervals && tomorrowIntervals.length && tomorrowIntervals[0][0] === '00:00') {
+          targetSec = 86400 + timeToMin(tomorrowIntervals[0][1]) * 60;
+          targetTime = `завтра ${tomorrowIntervals[0][1]}`;
         }
         return {
           known: true,
@@ -377,7 +427,7 @@
       }
     }
 
-    for (const [s, e] of todayIntervals) {
+    for (const [s] of todayIntervals) {
       const sSec = timeToMin(s) * 60;
       if (sSec > nowSec) {
         return {
@@ -389,10 +439,8 @@
       }
     }
 
-    const tmrStr = state.schedule?.tomorrow;
-    const tmrIntervals = tmrStr ? getIntervalsFor(tmrStr, queue) : null;
-    if (tmrIntervals && tmrIntervals.length) {
-      const firstStart = tmrIntervals[0][0];
+    if (tomorrowIntervals && tomorrowIntervals.length) {
+      const firstStart = tomorrowIntervals[0][0];
       const secLeft = (86400 - nowSec) + timeToMin(firstStart) * 60;
       return {
         known: true,
@@ -408,6 +456,22 @@
       nextEventText: 'До кінця доби за графіком зі світлом',
       secondsLeft: null,
     };
+  }
+
+  function computeLiveStatus(queue) {
+    const now = getKyivNow();
+    const todayIntervals = getIntervalsFor(now.dateStr, queue);
+    const tmrStr = state.schedule?.tomorrow;
+    const tmrIntervals = tmrStr ? getIntervalsFor(tmrStr, queue) : null;
+    return computeLiveStatusForIntervals(todayIntervals, tmrIntervals);
+  }
+
+  function computeLiveStatusForFav(fav) {
+    if (fav.mode === 'manual') {
+      const ci = fav.customIntervals || [];
+      return computeLiveStatusForIntervals(ci, ci);
+    }
+    return computeLiveStatus(fav.queue);
   }
 
   function findMatchingAlerts(fav) {
@@ -673,13 +737,14 @@
 
     grid.innerHTML = state.favorites
       .map((fav) => {
-        const intervals = getIntervalsFor(state.selectedDay, fav.queue);
-        const live = computeLiveStatus(fav.queue);
+        const isManual = fav.mode === 'manual';
+        const intervals = getIntervalsForFav(state.selectedDay, fav);
+        const live = computeLiveStatusForFav(fav);
         const offMins = totalOffMinutes(intervals);
         const onMins = 1440 - offMins;
         const matchedAlerts = findMatchingAlerts(fav);
 
-        const cardStateClass = gavActive
+        const cardStateClass = gavActive && !isManual
           ? 'state-gav'
           : !live.known
           ? ''
@@ -691,13 +756,13 @@
         const statusTitle = !live.known
           ? '⚪ Немає графіка на сьогодні'
           : live.isOff
-          ? '🔴 Немає світла (ГПВ)'
+          ? (isManual ? '🔴 Немає світла (ручний)' : '🔴 Немає світла (ГПВ)')
           : '🟢 Зараз світло є';
 
         const countdownHtml =
           live.secondsLeft !== null
             ? `<div style="text-align:right">
-                 <div class="countdown" data-countdown-queue="${esc(fav.queue)}">${formatDurationSec(live.secondsLeft)}</div>
+                 <div class="countdown" data-countdown-fav="${esc(fav.id)}">${formatDurationSec(live.secondsLeft)}</div>
                  <div class="countdown-sub">${esc(live.nextEventText)}</div>
                </div>`
             : `<div class="countdown-sub">${esc(live.nextEventText || '')}</div>`;
@@ -721,6 +786,10 @@
              </div>`
           : '';
 
+        const badgeHtml = isManual
+          ? '<span class="queue-badge manual-badge">🛠️ Ручний</span>'
+          : `<span class="queue-badge">Черга ${esc(fav.queue)}</span>`;
+
         return `
           <article class="fav-card ${cardStateClass}" data-fav-id="${esc(fav.id)}">
             <div class="fav-card-head">
@@ -731,7 +800,7 @@
                   ${fav.address ? `<div class="fav-addr">${esc(fav.address)}</div>` : ''}
                 </div>
               </div>
-              <span class="queue-badge">Черга ${esc(fav.queue)}</span>
+              ${badgeHtml}
             </div>
 
             <div class="status-box ${statusBoxClass}">
@@ -779,7 +848,7 @@
     if (!state.schedule) return;
     const now = getKyivNow();
     const isViewingToday = state.selectedDay === now.dateStr;
-    const favQueues = new Set(state.favorites.map((f) => f.queue));
+    const favQueues = new Set(state.favorites.filter((f) => f.mode !== 'manual').map((f) => f.queue));
 
     wrap.innerHTML = SUBQUEUES.map((sq) => {
       const intervals = getIntervalsFor(state.selectedDay, sq);
@@ -1055,9 +1124,10 @@
 
     if (!state.schedule) return;
 
-    $$('[data-countdown-queue]').forEach((el) => {
-      const sq = el.dataset.countdownQueue;
-      const live = computeLiveStatus(sq);
+    $$('[data-countdown-fav]').forEach((el) => {
+      const fav = state.favorites.find((f) => f.id === el.dataset.countdownFav);
+      if (!fav) return;
+      const live = computeLiveStatusForFav(fav);
       if (live.secondsLeft !== null) {
         el.textContent = formatDurationSec(live.secondsLeft);
       }
@@ -1065,12 +1135,13 @@
 
     if (state.notifyEnabled && 'Notification' in window && Notification.permission === 'granted') {
       for (const fav of state.favorites) {
-        const live = computeLiveStatus(fav.queue);
+        const live = computeLiveStatusForFav(fav);
         if (live.secondsLeft !== null && live.secondsLeft <= 900 && live.secondsLeft > 840) {
           const key = `${now.dateStr}-${fav.id}-${live.nextEventText}`;
           if (!state.notifiedKeys.has(key)) {
             state.notifiedKeys.add(key);
-            new Notification(`${fav.emoji} ${fav.name} (черга ${fav.queue})`, {
+            const tag = fav.mode === 'manual' ? 'ручний графік' : `черга ${fav.queue}`;
+            new Notification(`${fav.emoji} ${fav.name} (${tag})`, {
               body: `Через ~15 хв: ${live.nextEventText}`,
               icon: './assets/icon-192.png',
             });
@@ -1093,11 +1164,33 @@
     'рн', 'район', 'харкив', 'харьков', 'кв', 'корп', 'корпус', 'шосе', 'майдан', 'пл'
   ]);
 
+  function extractMatchSnippet(fullText, rawQuery) {
+    const clean = String(fullText || '').trim();
+    if (clean.length <= 105) return highlightMatch(clean, rawQuery);
+    const words = rawQuery
+      .trim()
+      .split(/\s+/)
+      .filter((w) => w.length >= 3 && !/^\d/.test(w));
+    let pos = -1;
+    for (const w of words) {
+      const stem = w.slice(0, Math.min(w.length, 5)).toLowerCase();
+      const idx = clean.toLowerCase().indexOf(stem);
+      if (idx !== -1) {
+        pos = idx;
+        break;
+      }
+    }
+    if (pos === -1) pos = 0;
+    const start = Math.max(0, pos - 24);
+    const end = Math.min(clean.length, start + 105);
+    const slice = (start > 0 ? '…' : '') + clean.slice(start, end) + (end < clean.length ? '…' : '');
+    return highlightMatch(slice, rawQuery);
+  }
+
   function computeAddressSuggestions(rawInput) {
     const trimmed = String(rawInput || '').trim();
     if (trimmed.length < 3 || !state.addresses.length) return null;
 
-    // Split into street tokens and optional house number token
     const normFull = normSearch(trimmed);
     const allTokens = normFull.split(' ').filter(Boolean);
     const houseTokens = allTokens.filter((t) => /^\d+[а-яa-z]?$/i.test(t));
@@ -1105,13 +1198,11 @@
 
     if (!streetTokens.length) return null;
 
-    // Match entries by all street tokens
     const streetMatches = state.addresses.filter((e) => streetTokens.every((t) => e._norm.includes(t)));
     if (!streetMatches.length) {
       return { found: 0, exactHouse: false, houseQuery: houseTokens[0] || null, ranked: [] };
     }
 
-    // Check if specific house number also matches any of those street entries
     let exactHouseMatches = [];
     if (houseTokens.length) {
       const houseNum = houseTokens[0];
@@ -1122,7 +1213,6 @@
     const exactHouse = exactHouseMatches.length > 0;
     const pool = exactHouse ? exactHouseMatches : streetMatches;
 
-    // Tally queue frequencies (group exact subqueues if official 26-27, or base queue 1..6 if 2024 archive)
     const buckets = new Map();
     let totalWeight = 0;
 
@@ -1140,13 +1230,16 @@
             count: 0,
             weight: 0,
             officialCount: 0,
-            sampleSettlement: item.s,
+            samples: [],
           });
         }
         const b = buckets.get(key);
         b.count += 1;
         b.weight += weight;
         if (isOfficial) b.officialCount += 1;
+        if (b.samples.length < 8) {
+          b.samples.push({ s: item.s, a: item.a, src: item.src });
+        }
         totalWeight += weight;
       }
     }
@@ -1165,6 +1258,7 @@
       totalStreetFound: streetMatches.length,
       exactHouse,
       houseQuery: houseTokens[0] || null,
+      rawQuery: trimmed,
       ranked,
     };
   }
@@ -1200,14 +1294,13 @@
       highlightSuggestedQueues([]);
       box.innerHTML = `
         <div class="addr-suggest-head">
-          🤷 Цієї вулиці немає в локальних PDF-довідниках. Оберіть чергу вручну нижче або
+          🤷 Цієї вулиці немає в локальних PDF-довідниках. Оберіть чергу вручну нижче, перемкніться на <strong>🛠️ Ручний графік</strong> або
           <a href="https://www.oblenergo.kharkiv.ua/uk/gaoinfo" target="_blank" rel="noopener">перевірте на сайті Харківобленерго ↗</a>.
         </div>
       `;
       return;
     }
 
-    // Auto-select most frequent subqueue if user hasn't manually clicked a queue yet
     if (autoSelectTop && !state.modalManualQueuePicked) {
       const topQueue = res.ranked[0].subqueues[0];
       if (SUBQUEUES.includes(topQueue)) {
@@ -1221,8 +1314,8 @@
     const headText = res.exactHouse
       ? `🎯 <strong>Знайдено збіг із будинком ${esc(res.houseQuery)}</strong> (${res.found} зап.):`
       : res.houseQuery
-      ? `💡 <strong>Будинку №${esc(res.houseQuery)} у списку немає</strong> — показано найчастіші черги по цій вулиці (${res.totalStreetFound} зап., від найімовірнішої):`
-      : `💡 <strong>Ймовірні черги за цією адресою</strong> (${res.found} зап., від найчастішої до менш частої):`;
+      ? `💡 <strong>Будинку №${esc(res.houseQuery)} у списку немає</strong> — показано найчастіші черги по цій вулиці (${res.totalStreetFound} зап.):`
+      : `💡 <strong>Знайдені вулиці та ймовірні черги</strong> (${res.found} зап., від найчастішої):`;
 
     const rankTitles = ['Найчастіша', 'Ймовірна #2', 'Можлива #3', 'Рідша #4'];
 
@@ -1236,14 +1329,30 @@
               `<button type="button" class="suggest-pick-btn ${currentQ === sq ? 'picked' : ''}" data-suggest-q="${sq}">${sq}</button>`
           )
           .join('');
+
+        const firstSamples = r.samples.slice(0, 2);
+        const restSamples = r.samples.slice(2);
+        const renderSample = (smp) =>
+          `<div class="addr-sample-line">📍 <strong>${esc(smp.s)}:</strong> ${extractMatchSnippet(smp.a, res.rawQuery)}</div>`;
+
+        const moreHtml = restSamples.length
+          ? `<details class="addr-more-details"><summary>Показати ще ${restSamples.length} зб.…</summary>${restSamples.map(renderSample).join('')}</details>`
+          : '';
+
         return `
           <div class="addr-suggest-row ${i === 0 ? 'rank-1' : ''}">
-            <div class="addr-suggest-info">
-              <span class="rank-badge">${rankTitles[i] || `#${r.rank}`}</span>
-              <strong>${esc(label)}</strong>
-              <span class="muted">${r.pct}% · ${r.count} зб. (${srcHint})</span>
+            <div class="addr-suggest-row-top">
+              <div class="addr-suggest-info">
+                <span class="rank-badge">${rankTitles[i] || `#${r.rank}`}</span>
+                <strong>${esc(label)}</strong>
+                <span class="muted">${r.pct}% · ${r.count} зб. (${srcHint})</span>
+              </div>
+              <div class="addr-suggest-btns">${btns}</div>
             </div>
-            <div class="addr-suggest-btns">${btns}</div>
+            <div class="addr-suggest-samples">
+              ${firstSamples.map(renderSample).join('')}
+              ${moreHtml}
+            </div>
           </div>
         `;
       })
@@ -1261,6 +1370,103 @@
         updateModalAddressSuggestions(false);
       });
     });
+  }
+
+  // ---------- Interactive Manual Schedule Editor ----------
+  function buildManualEditor() {
+    const grid = $('#manual-slots-grid');
+    if (!grid) return;
+    grid.innerHTML = Array.from({ length: 48 }, (_, i) => {
+      const t1 = minToTime(i * 30);
+      const t2 = minToTime((i + 1) * 30);
+      const label = i % 2 === 0 ? String(i / 2).padStart(2, '0') : '·';
+      return `<button type="button" class="m-slot" data-slot="${i}" title="${t1}–${t2}">${label}</button>`;
+    }).join('');
+
+    const applySlot = (idx, val) => {
+      state.manualSlots[idx] = val;
+      syncManualEditorUI(true);
+    };
+
+    grid.querySelectorAll('.m-slot').forEach((btn) => {
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        const idx = Number(btn.dataset.slot);
+        state.manualDragPaintValue = !state.manualSlots[idx];
+        applySlot(idx, state.manualDragPaintValue);
+      });
+      btn.addEventListener('pointerenter', () => {
+        if (state.manualDragPaintValue !== null) {
+          applySlot(Number(btn.dataset.slot), state.manualDragPaintValue);
+        }
+      });
+    });
+
+    window.addEventListener('pointerup', () => {
+      state.manualDragPaintValue = null;
+    });
+
+    const copySel = $('#manual-copy-queue');
+    if (copySel) {
+      copySel.innerHTML =
+        '<option value="">📋 Взяти за основу чергу...</option>' +
+        SUBQUEUES.map((sq) => `<option value="${sq}">Скопіювати графік черги ${sq}</option>`).join('');
+      copySel.addEventListener('change', () => {
+        const sq = copySel.value;
+        if (!sq) return;
+        const intervals = getIntervalsFor(state.selectedDay || getKyivNow().dateStr, sq) || [];
+        state.manualSlots = build48Slots(intervals);
+        syncManualEditorUI(true);
+        copySel.value = '';
+        showToast(`Скопійовано графік черги ${sq} — тепер можна підправити`);
+      });
+    }
+
+    $('#btn-manual-clear')?.addEventListener('click', () => {
+      state.manualSlots = new Array(48).fill(false);
+      syncManualEditorUI(true);
+    });
+
+    $('#manual-intervals-input')?.addEventListener('input', (e) => {
+      const parsed = parseManualIntervalsText(e.target.value);
+      state.manualSlots = build48Slots(parsed);
+      syncManualEditorUI(false);
+    });
+  }
+
+  function syncManualEditorUI(updateTextInput) {
+    const intervals = slotsToIntervals(state.manualSlots);
+    $$('#manual-slots-grid .m-slot').forEach((btn) => {
+      const idx = Number(btn.dataset.slot);
+      btn.classList.toggle('is-off', Boolean(state.manualSlots[idx]));
+    });
+    if (updateTextInput) {
+      $('#manual-intervals-input').value = intervals.map(([s, e]) => `${s}-${e}`).join(', ');
+    }
+    const offMins = totalOffMinutes(intervals);
+    const sumEl = $('#manual-summary');
+    if (sumEl) {
+      sumEl.textContent = intervals.length
+        ? `Відключення: ${intervals.map(([s, e]) => `${s}–${e}`).join(', ')} (разом без світла: ${formatHoursUk(offMins)})`
+        : 'Зараз обрано: без відключень увесь день (натисніть на години вище, щоб додати відключення)';
+    }
+  }
+
+  function setModalMode(mode) {
+    const isManual = mode === 'manual';
+    $('#fav-mode').value = isManual ? 'manual' : 'queue';
+    $$('.mode-btn').forEach((b) => b.classList.toggle('active', b.dataset.mode === (isManual ? 'manual' : 'queue')));
+    $('#modal-queue-section').classList.toggle('hidden', isManual);
+    $('#modal-manual-section').classList.toggle('hidden', !isManual);
+    if (isManual) {
+      // If manual slots are completely empty, seed from currently selected official queue for convenience
+      if (!state.manualSlots.some(Boolean) && !$('#fav-edit-id').value) {
+        const curQ = $('#fav-queue').value;
+        const seed = getIntervalsFor(state.selectedDay || getKyivNow().dateStr, curQ) || [];
+        if (seed.length) state.manualSlots = build48Slots(seed);
+      }
+      syncManualEditorUI(true);
+    }
   }
 
   // ---------- Favorites Modal CRUD ----------
@@ -1294,17 +1500,31 @@
       return;
     }
 
+    const mode = item?.mode === 'manual' ? 'manual' : 'queue';
     state.modalManualQueuePicked = Boolean(item && item.queue);
-    $('#fav-modal-title').textContent = isEdit ? 'Редагувати' : 'Додати чергу або адресу';
+    $('#fav-modal-title').textContent = isEdit
+      ? 'Редагувати'
+      : mode === 'manual'
+      ? 'Створити ручний графік'
+      : 'Додати чергу або адресу';
     $('#fav-edit-id').value = isEdit ? item.id : '';
     $('#fav-name').value = item?.name || '';
     $('#fav-address').value = item?.address || '';
-    selectModalEmoji(item?.emoji || '⚡');
+    selectModalEmoji(item?.emoji || (mode === 'manual' ? '🏠' : '⚡'));
     selectModalQueue(item?.queue && SUBQUEUES.includes(item.queue) ? item.queue : '1.1');
 
+    if (mode === 'manual' && Array.isArray(item?.customIntervals)) {
+      state.manualSlots = build48Slots(item.customIntervals);
+    } else {
+      state.manualSlots = new Array(48).fill(false);
+    }
+
+    setModalMode(mode);
     $('#fav-modal').classList.remove('hidden');
-    updateModalAddressSuggestions(false);
-    setTimeout(() => $('#fav-address').focus(), 40);
+    if (mode === 'queue') {
+      updateModalAddressSuggestions(false);
+      setTimeout(() => $('#fav-address').focus(), 40);
+    }
   }
 
   function closeFavModal() {
@@ -1338,12 +1558,16 @@
   }
 
   function shareSingleFavorite(fav) {
-    const intervals = getIntervalsFor(state.selectedDay, fav.queue) || [];
+    const intervals = getIntervalsForFav(state.selectedDay, fav) || [];
     const dayTitle = formatDateHuman(state.selectedDay, getKyivNow().dateStr);
     const listStr = intervals.length ? intervals.map(([s, e]) => `• ${s}–${e}`).join('\n') : '• Без відключень';
     const base = window.location.origin + window.location.pathname;
-    const url = `${base}?q=${encodeURIComponent(fav.queue)}&name=${encodeURIComponent(fav.name)}${fav.address ? `&addr=${encodeURIComponent(fav.address)}` : ''}`;
-    const text = `⚡ Графік світла (${dayTitle})\n${fav.emoji} ${fav.name}${fav.address ? ` — ${fav.address}` : ''}\nЧерга ${fav.queue}:\n${listStr}`;
+    const isManual = fav.mode === 'manual';
+    const url = isManual
+      ? `${base}#fav=${encodeShareData([{ e: fav.emoji, n: fav.name, a: fav.address, m: 'manual', ci: fav.customIntervals || [] }])}`
+      : `${base}?q=${encodeURIComponent(fav.queue)}&name=${encodeURIComponent(fav.name)}${fav.address ? `&addr=${encodeURIComponent(fav.address)}` : ''}`;
+    const labelLine = isManual ? 'Ручний графік:' : `Черга ${fav.queue}:`;
+    const text = `⚡ Графік світла (${dayTitle})\n${fav.emoji} ${fav.name}${fav.address ? ` — ${fav.address}` : ''}\n${labelLine}\n${listStr}`;
     copyOrShare(`Світло Харків — ${fav.name}`, text, url);
   }
 
@@ -1353,7 +1577,11 @@
       copyOrShare('Світло Харків', 'Графіки відключень світла у Харкові та області:', base);
       return;
     }
-    const compact = state.favorites.map((f) => ({ e: f.emoji, n: f.name, a: f.address, q: f.queue }));
+    const compact = state.favorites.map((f) =>
+      f.mode === 'manual'
+        ? { e: f.emoji, n: f.name, a: f.address, m: 'manual', ci: f.customIntervals || [] }
+        : { e: f.emoji, n: f.name, a: f.address, q: f.queue }
+    );
     const syncUrl = `${base}#fav=${encodeShareData(compact)}`;
     copyOrShare(
       'Світло Харків — Мої обрані адреси',
@@ -1431,7 +1659,9 @@
     $$('.tab-btn').forEach((btn) => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
 
     $('#btn-add-fav').addEventListener('click', () => openFavModal());
+    $('#btn-add-manual')?.addEventListener('click', () => openFavModal({ mode: 'manual', emoji: '🏠', isNew: true }));
     $('#btn-manual-from-search')?.addEventListener('click', () => openFavModal());
+    $$('.mode-btn').forEach((btn) => btn.addEventListener('click', () => setModalMode(btn.dataset.mode)));
     $('#btn-sync-fav').addEventListener('click', shareAllFavoritesUrl);
     $('#btn-share-all').addEventListener('click', shareAllFavoritesUrl);
     $('#btn-refresh').addEventListener('click', () => loadAllData(true));
@@ -1458,23 +1688,35 @@
     $('#fav-form').addEventListener('submit', (e) => {
       e.preventDefault();
       const editId = $('#fav-edit-id').value;
-      const emoji = $('#emoji-picker .emoji-opt.active')?.dataset.emoji || '⚡';
+      const mode = $('#fav-mode').value === 'manual' ? 'manual' : 'queue';
+      const emoji = $('#emoji-picker .emoji-opt.active')?.dataset.emoji || (mode === 'manual' ? '🏠' : '⚡');
       const queue = $('#fav-queue').value;
-      if (!SUBQUEUES.includes(queue)) return;
-      const name = $('#fav-name').value.trim() || `Черга ${queue}`;
+      if (mode === 'queue' && !SUBQUEUES.includes(queue)) return;
+
+      const customIntervals = mode === 'manual' ? slotsToIntervals(state.manualSlots) : [];
+      const name = $('#fav-name').value.trim() || (mode === 'manual' ? 'Мій графік' : `Черга ${queue}`);
       const address = $('#fav-address').value.trim();
+
+      const record = {
+        emoji,
+        name,
+        address,
+        mode,
+        queue: SUBQUEUES.includes(queue) ? queue : '1.1',
+        customIntervals,
+      };
 
       if (editId) {
         const idx = state.favorites.findIndex((f) => f.id === editId);
-        if (idx !== -1) state.favorites[idx] = { ...state.favorites[idx], emoji, name, address, queue };
+        if (idx !== -1) state.favorites[idx] = { ...state.favorites[idx], ...record };
         showToast('Оновлено');
       } else {
         if (state.favorites.length >= MAX_FAVORITES) {
           showToast(`Ліміт ${MAX_FAVORITES} адрес досягнуто`);
           return;
         }
-        state.favorites.push({ id: `fav-${Date.now()}`, emoji, name, address, queue });
-        showToast(`Додано: ${name} (${queue})`);
+        state.favorites.push({ id: `fav-${Date.now()}`, ...record });
+        showToast(mode === 'manual' ? `Додано ручний графік: ${name}` : `Додано: ${name} (${queue})`);
       }
       saveFavorites();
       closeFavModal();
@@ -1516,6 +1758,7 @@
   function init() {
     initTheme();
     buildQueuePicker();
+    buildManualEditor();
     loadFavorites();
     state.notifyEnabled = localStorage.getItem(STORAGE_NOTIFY) === '1' && 'Notification' in window && Notification.permission === 'granted';
     if (state.notifyEnabled) $('#btn-notify').classList.add('active-toggle');

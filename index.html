@@ -78,6 +78,7 @@
           </div>
           <div class="section-actions">
             <button id="btn-add-fav" class="btn btn-primary">+ Додати</button>
+            <button id="btn-add-manual" class="btn btn-secondary" title="Створити власний ручний графік відключень">🛠️ Свій графік</button>
             <button id="btn-sync-fav" class="btn btn-ghost" title="Скопіювати посилання з усіма обраними для телефону">📱 На телефон</button>
           </div>
         </div>
@@ -212,23 +213,59 @@
       </div>
       <form id="fav-form" class="modal-body">
         <input type="hidden" id="fav-edit-id">
+        <input type="hidden" id="fav-mode" value="queue">
+
+        <!-- Mode Switcher: Queue vs Manual Custom Schedule -->
+        <div class="mode-switcher" role="tablist" aria-label="Режим графіка">
+          <button type="button" class="mode-btn active" data-mode="queue">⚡ За чергою (авто)</button>
+          <button type="button" class="mode-btn" data-mode="manual">🛠️ Ручний графік</button>
+        </div>
 
         <label class="field">
           <span>Адреса / вулиця та будинок (необов'язково — підкажемо ймовірну чергу)</span>
           <input type="text" id="fav-address" maxlength="120" autocomplete="off" placeholder="Наприклад: Полтавський шлях 120, Сумська 45, Пісочин...">
         </label>
 
-        <!-- Smart Live Queue Suggestion Box -->
-        <div id="addr-suggest-box" class="addr-suggest-box hidden"></div>
+        <!-- Mode A: Official Queue -->
+        <div id="modal-queue-section" class="modal-section">
+          <!-- Smart Live Queue Suggestion Box -->
+          <div id="addr-suggest-box" class="addr-suggest-box hidden"></div>
+
+          <label class="field">
+            <span>Оберіть підчергу (1.1 – 6.2) *</span>
+            <div class="queue-picker" id="queue-picker"></div>
+            <input type="hidden" id="fav-queue" required value="1.1">
+          </label>
+        </div>
+
+        <!-- Mode B: Manual Custom Schedule -->
+        <div id="modal-manual-section" class="modal-section hidden">
+          <div class="manual-editor-card">
+            <div class="manual-editor-top">
+              <span>Натискайте або проведіть по годинах, коли <strong>НЕМАЄ світла</strong> (крок 30 хв):</span>
+              <div class="manual-tools">
+                <select id="manual-copy-queue" class="mini-select" title="Скопіювати заготовку з офіційної черги">
+                  <option value="">📋 Взяти за основу чергу...</option>
+                </select>
+                <button type="button" id="btn-manual-clear" class="mini-btn">Очистити</button>
+              </div>
+            </div>
+
+            <div id="manual-slots-grid" class="manual-slots-grid" aria-label="Інтерактивна 24-годинна шкала"></div>
+            <div class="timeline-ticks">
+              <span>00</span><span>03</span><span>06</span><span>09</span><span>12</span><span>15</span><span>18</span><span>21</span><span>24</span>
+            </div>
+
+            <label class="field" style="margin-top:6px">
+              <span>Або введіть інтервали текстом (через кому):</span>
+              <input type="text" id="manual-intervals-input" autocomplete="off" placeholder="07:00-10:30, 14:00-18:00, 21:00-24:00">
+            </label>
+            <div id="manual-summary" class="muted"></div>
+          </div>
+        </div>
 
         <label class="field">
-          <span>Оберіть підчергу (1.1 – 6.2) *</span>
-          <div class="queue-picker" id="queue-picker"></div>
-          <input type="hidden" id="fav-queue" required value="1.1">
-        </label>
-
-        <label class="field">
-          <span>Назва (необов'язково — якщо порожньо, буде «Черга X.X»)</span>
+          <span>Назва (необов'язково — якщо порожньо, підпишемо автоматично)</span>
           <input type="text" id="fav-name" maxlength="40" placeholder="Наприклад: Дім, Робота або залиште порожнім">
         </label>
 
