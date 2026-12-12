@@ -23,6 +23,8 @@
     mapZones: [],
     mapLayer: 'districts',
     mapFilter: 'live',
+    mapTimeMin: null, // null = live current Kyiv time; integer 0..1410 = scrubbed time
+    mapPlayTimer: null,
     leafletMap: null,
     leafletLayerGroup: null,
     favorites: [],
@@ -702,7 +704,7 @@
 
   function renderDayBar() {
     const bar = $('#day-bar');
-    const showBar = state.activeTab === 'favorites' || state.activeTab === 'all';
+    const showBar = state.activeTab === 'favorites' || state.activeTab === 'all' || state.activeTab === 'map';
     bar.classList.toggle('hidden', !showBar);
     if (!showBar || !state.schedule) return;
 
@@ -725,6 +727,7 @@
         renderDayBar();
         renderFavorites();
         renderMatrix();
+        if (state.activeTab === 'map') renderMapTab();
       });
     });
 
@@ -1465,32 +1468,57 @@
     state.leafletLayerGroup = L.layerGroup().addTo(state.leafletMap);
   }
 
+  function getMapEvalContext() {
+    const now = getKyivNow();
+    const dateStr = state.selectedDay || now.dateStr;
+    const isLiveNow = state.mapTimeMin === null && dateStr === now.dateStr;
+    const evalMin = state.mapTimeMin !== null ? state.mapTimeMin : now.totalMinutes;
+    const evalTimeStr = minToTime(Math.floor(evalMin));
+    return { dateStr, isLiveNow, evalMin, evalTimeStr, todayStr: now.dateStr };
+  }
+
+  function isQueueOffAtMin(dateStr, mins, queue) {
+    const intervals = getIntervalsFor(dateStr, queue);
+    if (intervals === null) return null;
+    return intervals.some(([s, e]) => mins >= timeToMin(s) && mins < timeToMin(e));
+  }
+
   function evaluateZoneStatus(zone) {
-    if (state.mapFilter === 'live') {
-      const top = (zone.queues || []).slice(0, 4);
+    const ctx = getMapEvalContext();
+
+    if (state.mapFilter === 'live' || state.mapFilter === 'my') {
+      const myQueues = new Set(state.favorites.filter((f) => f.mode !== 'manual').map((f) => f.queue));
+      const pool = state.mapFilter === 'my'
+        ? (zone.queues || []).filter((qObj) => myQueues.has(qObj.q))
+        : (zone.queues || []).slice(0, 5);
+
+      if (state.mapFilter === 'my' && !pool.length) {
+        return { status: 'none', color: '#475569', label: 'Немає ваших черг', lightPct: 0, matchPct: 0 };
+      }
+
       let offWeight = 0;
       let totalWeight = 0;
-      for (const qObj of top) {
-        const live = computeLiveStatus(qObj.q);
-        totalWeight += qObj.pct || 1;
-        if (live.known && live.isOff) offWeight += qObj.pct || 1;
+      for (const qObj of pool) {
+        const isOff = isQueueOffAtMin(ctx.dateStr, ctx.evalMin, qObj.q);
+        const w = qObj.pct || 1;
+        totalWeight += w;
+        if (isOff === true) offWeight += w;
       }
-      const ratio = totalWeight ? offWeight / totalWeight : 0;
-      if (ratio >= 0.6) return { status: 'off', color: '#ef4444', label: '🔴 Ймовірно без світла', ratio };
-      if (ratio >= 0.2) return { status: 'mixed', color: '#f97316', label: '🟠 Частково без світла', ratio };
-      return { status: 'on', color: '#10b981', label: '🟢 Ймовірно зі світлом', ratio };
+      const lightPct = totalWeight ? Math.round(((totalWeight - offWeight) / totalWeight) * 100) : 50;
+      if (lightPct <= 35) return { status: 'off', color: '#ef4444', label: `🔴 Зі світлом ~${lightPct}%`, lightPct, matchPct: pool.reduce((a, b) => a + b.pct, 0) };
+      if (lightPct < 68) return { status: 'mixed', color: '#f97316', label: `🟠 Змішано · зі світлом ~${lightPct}%`, lightPct, matchPct: pool.reduce((a, b) => a + b.pct, 0) };
+      return { status: 'on', color: '#10b981', label: `🟢 Зі світлом ~${lightPct}%`, lightPct, matchPct: pool.reduce((a, b) => a + b.pct, 0) };
     }
 
-    // Specific queue filter mode
     const q = state.mapFilter;
     const match = (zone.queues || []).find((x) => x.q === q);
     const inAll = (zone.allQueues || []).includes(q);
-    const live = computeLiveStatus(q);
-    if (!match && !inAll) return { status: 'none', color: '#475569', label: 'Не входить', matchPct: 0 };
+    const isOff = isQueueOffAtMin(ctx.dateStr, ctx.evalMin, q);
+    if (!match && !inAll) return { status: 'none', color: '#475569', label: 'Не входить', lightPct: 0, matchPct: 0 };
     const pct = match ? match.pct : 5;
-    const color = live.known && live.isOff ? '#ef4444' : '#10b981';
-    const label = live.known && live.isOff ? `🔴 Черга ${q} (зараз БЕЗ світла · ${pct}%)` : `🟢 Черга ${q} (зараз ЗІ світлом · ${pct}%)`;
-    return { status: live.isOff ? 'off' : 'on', color, label, matchPct: pct };
+    const color = isOff ? '#ef4444' : '#10b981';
+    const label = isOff ? `🔴 Черга ${q} (БЕЗ світла о ${ctx.evalTimeStr} · ${pct}%)` : `🟢 Черга ${q} (ЗІ світлом о ${ctx.evalTimeStr} · ${pct}%)`;
+    return { status: isOff ? 'off' : 'on', color, label, lightPct: isOff ? 0 : 100, matchPct: pct };
   }
 
   function renderMapControls() {
@@ -1498,11 +1526,26 @@
     const hint = $('#map-mode-hint');
     if (!wrap) return;
 
+    const ctx = getMapEvalContext();
+    const slider = $('#map-time-slider');
+    if (slider) slider.value = String(Math.min(47, Math.floor(ctx.evalMin / 30)));
+    const timeLbl = $('#map-time-label');
+    if (timeLbl) timeLbl.textContent = ctx.isLiveNow ? `Зараз (${ctx.evalTimeStr})` : `${minToTime(Math.floor(ctx.evalMin / 30) * 30)}–${minToTime((Math.floor(ctx.evalMin / 30) + 1) * 30)}`;
+    const dayLbl = $('#map-day-label');
+    if (dayLbl) dayLbl.textContent = `· ${formatDateHuman(ctx.dateStr, ctx.todayStr)}`;
+    $('#btn-map-now')?.classList.toggle('active-mini', ctx.isLiveNow);
+    const playBtn = $('#btn-map-play');
+    if (playBtn) playBtn.textContent = state.mapPlayTimer ? '⏸ Пауза' : '▶ Програти добу';
+
+    const hasMyQueues = state.favorites.some((f) => f.mode !== 'manual');
     const pills = [
-      `<button type="button" class="qq-pill ${state.mapFilter === 'live' ? 'is-added' : ''}" data-map-q="live">⚡ Зараз без світла (усі)</button>`,
+      `<button type="button" class="qq-pill ${state.mapFilter === 'live' ? 'is-added' : ''}" data-map-q="live">⚡ Усі черги</button>`,
+      ...(hasMyQueues
+        ? [`<button type="button" class="qq-pill ${state.mapFilter === 'my' ? 'is-added' : ''}" data-map-q="my">⭐ Мої черги</button>`]
+        : []),
       ...SUBQUEUES.map((sq) => {
-        const live = computeLiveStatus(sq);
-        const dot = live.known ? (live.isOff ? '🔴' : '🟢') : '';
+        const isOff = isQueueOffAtMin(ctx.dateStr, ctx.evalMin, sq);
+        const dot = isOff === null ? '' : isOff ? '🔴' : '🟢';
         return `<button type="button" class="qq-pill ${state.mapFilter === sq ? 'is-added' : ''}" data-map-q="${sq}">${dot} ${sq}</button>`;
       }),
     ];
@@ -1516,11 +1559,13 @@
     });
 
     if (state.mapFilter === 'live') {
-      hint.textContent = 'Режим у реальному часі: райони зафарбовані за тим, які їхні основні черги зараз відключені за ГПВ. Карта орієнтовна.';
+      hint.textContent = `Прогноз освітлення по районах на ${ctx.isLiveNow ? 'зараз' : ctx.evalTimeStr} (${formatDateHuman(ctx.dateStr, ctx.todayStr)}). Тягніть повзунок вище або натисніть «▶ Програти добу»!`;
+    } else if (state.mapFilter === 'my') {
+      hint.textContent = 'Підсвічені райони, де зустрічаються ваші збережені черги з вкладки «Мої адреси».';
     } else {
-      const live = computeLiveStatus(state.mapFilter);
-      const stText = live.known ? (live.isOff ? 'зараз НЕМАЄ світла' : 'зараз СВІТЛО Є') : 'немає даних';
-      hint.textContent = `Підсвічені райони Харкова та передмістя, де зустрічається черга ${state.mapFilter} (${stText}). Натисніть на коло на карті, щоб побачити вулиці.`;
+      const isOff = isQueueOffAtMin(ctx.dateStr, ctx.evalMin, state.mapFilter);
+      const stText = isOff === null ? 'немає даних' : isOff ? `о ${ctx.evalTimeStr} НЕМАЄ світла` : `о ${ctx.evalTimeStr} СВІТЛО Є`;
+      hint.textContent = `Райони з чергою ${state.mapFilter} (${stText}). Яскравість і розмір показують частку вулиць цієї черги.`;
     }
   }
 
@@ -1531,10 +1576,12 @@
     if (!state.schedule || !activeItems.length) return;
     renderMapControls();
 
+    const ctx = getMapEvalContext();
     $$('[data-map-layer]').forEach((b) => b.classList.toggle('active', b.dataset.mapLayer === state.mapLayer));
 
     const listEl = $('#map-zones-list');
     const countEl = $('#map-zones-count');
+    const meterEl = $('#map-city-meter');
     const visibleZones = [];
 
     if (state.activeTab === 'map') {
@@ -1542,26 +1589,33 @@
       state.leafletLayerGroup?.clearLayers();
     }
 
+    let sumLight = 0;
+    let cntLight = 0;
+
     for (const z of activeItems) {
       const ev = evaluateZoneStatus(z);
       const isDistrictMode = state.mapLayer === 'districts' && Array.isArray(z.polygons) && z.polygons.length > 0;
       const isMatch = state.mapFilter === 'live' || ev.status !== 'none';
-      if (isMatch) visibleZones.push({ z, ev });
+      if (isMatch) {
+        visibleZones.push({ z, ev });
+        sumLight += ev.lightPct;
+        cntLight += 1;
+      }
 
       if (state.activeTab === 'map' && state.leafletLayerGroup && typeof window.L !== 'undefined') {
         const topQHtml = (z.queues || [])
           .slice(0, 4)
           .map((qObj) => {
-            const lv = computeLiveStatus(qObj.q);
-            return `<strong>${qObj.q}</strong> (${qObj.pct}% ${lv.isOff ? '🔴' : '🟢'})`;
+            const isOff = isQueueOffAtMin(ctx.dateStr, ctx.evalMin, qObj.q);
+            return `<strong>${qObj.q}</strong> (${qObj.pct}% ${isOff ? '🔴' : '🟢'})`;
           })
           .join(', ');
         const sampleHtml = (z.samples || []).slice(0, 2).map((s) => `<div style="margin-top:3px;font-size:11px;opacity:0.85">• ${esc(s)}</div>`).join('');
         const popupHtml = `
-          <div style="min-width:220px;font-family:Segoe UI,Arial,sans-serif">
+          <div style="min-width:225px;font-family:Segoe UI,Arial,sans-serif">
             <div style="font-weight:700;font-size:14px">${esc(z.name)}</div>
             <div style="font-size:11.5px;opacity:0.78;margin-bottom:5px">${esc(z.area)} · ${z.totalMatches} записів</div>
-            <div style="font-size:12px;margin-bottom:5px">${esc(ev.label)}</div>
+            <div style="font-size:12px;margin-bottom:5px;font-weight:600">${esc(ev.label)}</div>
             <div style="font-size:12px">Основні черги: ${topQHtml}</div>
             ${sampleHtml}
           </div>
@@ -1569,9 +1623,8 @@
 
         let layer = null;
         if (isDistrictMode) {
-          // Render REAL Kharkiv administrative district polygon boundary!
           const fillOpacity = !isMatch
-            ? 0.08
+            ? 0.07
             : state.mapFilter === 'live'
             ? 0.34
             : Math.min(0.68, 0.22 + (ev.matchPct || 10) / 100);
@@ -1583,21 +1636,46 @@
           }).addTo(state.leafletLayerGroup);
 
           const shortLabel = z.name.replace(/\s*район$/i, '');
-          const pctLabel = state.mapFilter !== 'live' && isMatch ? ` (${ev.matchPct}%)` : '';
-          layer.bindTooltip(`${shortLabel}${pctLabel}`, {
+          const suffix = state.mapFilter === 'live'
+            ? ` · ${ev.lightPct}%`
+            : isMatch
+            ? ` (${ev.matchPct}%)`
+            : '';
+          layer.bindTooltip(`${shortLabel}${suffix}`, {
             permanent: true,
             direction: 'center',
             className: 'district-label-tooltip',
           });
         } else if (isMatch) {
-          const fillOpacity = state.mapFilter === 'live' ? 0.34 : Math.min(0.65, 0.22 + (ev.matchPct || 10) / 100);
-          layer = L.circle([z.lat, z.lng], {
-            radius: z.radius,
+          // Sleek proportional dot-marker with subtle halo instead of bulky overlapping circles
+          const haloRadius = state.mapFilter === 'live'
+            ? Math.min(1300, Math.round((z.radius || 1400) * 0.62))
+            : Math.round(550 + Math.min(1100, (ev.matchPct || 10) * 14));
+          L.circle([z.lat, z.lng], {
+            radius: haloRadius,
             color: ev.color,
             fillColor: ev.color,
-            fillOpacity,
+            fillOpacity: 0.22,
+            weight: 1.4,
+            interactive: false,
+          }).addTo(state.leafletLayerGroup);
+
+          const dotRadius = state.mapFilter === 'live' ? 9 : Math.max(7, Math.min(14, 6 + Math.round((ev.matchPct || 10) / 6)));
+          layer = L.circleMarker([z.lat, z.lng], {
+            radius: dotRadius,
+            color: '#ffffff',
+            fillColor: ev.color,
+            fillOpacity: 0.94,
             weight: 2,
           }).addTo(state.leafletLayerGroup);
+
+          const shortZ = z.name.split('/')[0].trim();
+          const zSuffix = state.mapFilter === 'live' ? ` ${ev.lightPct}%` : ` ${ev.matchPct}%`;
+          layer.bindTooltip(`${shortZ}${zSuffix}`, {
+            direction: 'top',
+            offset: [0, -8],
+            className: 'district-label-tooltip',
+          });
         }
 
         if (layer) {
@@ -1607,6 +1685,12 @@
       }
     }
 
+    if (meterEl) {
+      const avg = cntLight ? Math.round(sumLight / cntLight) : 0;
+      const emoji = avg >= 65 ? '🟢' : avg >= 35 ? '🟠' : '🔴';
+      meterEl.textContent = `${emoji} Зі світлом по карті: ~${avg}%`;
+    }
+
     if (countEl) countEl.textContent = String(visibleZones.length);
     if (listEl) {
       listEl.innerHTML = visibleZones
@@ -1614,10 +1698,11 @@
           const qPills = (z.queues || [])
             .slice(0, 5)
             .map((qObj) => {
-              const lv = computeLiveStatus(qObj.q);
-              return `<span class="zone-q-pill ${lv.isOff ? 'is-off-now' : ''}">${qObj.q} (${qObj.pct}%)</span>`;
+              const isOff = isQueueOffAtMin(ctx.dateStr, ctx.evalMin, qObj.q);
+              return `<span class="zone-q-pill ${isOff ? 'is-off-now' : ''}">${qObj.q} (${qObj.pct}%)</span>`;
             })
             .join('');
+          const barColor = ev.lightPct >= 68 ? '#10b981' : ev.lightPct > 35 ? '#f97316' : '#ef4444';
           return `
             <div class="zone-card zone-${ev.status}" data-zone-id="${esc(z.id)}">
               <div class="zone-card-head">
@@ -1625,8 +1710,9 @@
                   <strong>${esc(z.name)}</strong>
                   <div class="muted" style="font-size:0.78rem">${esc(z.area)} · ${z.totalMatches} зб.</div>
                 </div>
-                <span style="font-size:0.78rem;font-weight:700">${esc(ev.label.split(' ')[0])}</span>
+                <span style="font-size:0.8rem;font-weight:800;color:${barColor}">${ev.lightPct}% 💡</span>
               </div>
+              <div class="zone-light-bar"><div class="zone-light-fill" style="width:${ev.lightPct}%;background:${barColor}"></div></div>
               <div class="zone-queues-row">${qPills}</div>
             </div>
           `;
@@ -1648,6 +1734,28 @@
         });
       });
     }
+  }
+
+  function stopMapTimelapse() {
+    if (state.mapPlayTimer) {
+      clearInterval(state.mapPlayTimer);
+      state.mapPlayTimer = null;
+      const playBtn = $('#btn-map-play');
+      if (playBtn) playBtn.textContent = '▶ Програти добу';
+    }
+  }
+
+  function toggleMapTimelapse() {
+    if (state.mapPlayTimer) {
+      stopMapTimelapse();
+      return;
+    }
+    if (state.mapTimeMin === null) state.mapTimeMin = 0;
+    state.mapPlayTimer = setInterval(() => {
+      state.mapTimeMin = (state.mapTimeMin + 30) % 1440;
+      renderMapTab();
+    }, 550);
+    renderMapTab();
   }
 
   function renderAll() {
@@ -2167,6 +2275,8 @@
     if (tabName === 'map') {
       renderMapTab();
       setTimeout(() => state.leafletMap?.invalidateSize(), 60);
+    } else {
+      stopMapTimelapse();
     }
   }
 
@@ -2333,6 +2443,21 @@
         renderMapTab();
       });
     });
+
+    // Map 24h time scrubber & timelapse controls
+    $('#map-time-slider')?.addEventListener('input', (e) => {
+      stopMapTimelapse();
+      state.mapTimeMin = Number(e.target.value) * 30;
+      renderMapTab();
+    });
+    $('#btn-map-now')?.addEventListener('click', () => {
+      stopMapTimelapse();
+      state.mapTimeMin = null;
+      state.selectedDay = getKyivNow().dateStr;
+      renderDayBar();
+      renderMapTab();
+    });
+    $('#btn-map-play')?.addEventListener('click', toggleMapTimelapse);
 
     // Fact-based Queue Detector events
     $('#btn-fact-now-off')?.addEventListener('click', () => {

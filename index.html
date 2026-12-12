@@ -187,13 +187,13 @@
       <section id="tab-map" class="tab-panel">
         <div class="section-header">
           <div>
-            <h2>🗺️ Орієнтовна карта Харкова та передмістя за чергами</h2>
-            <p class="muted">Перемикайте черги, щоб побачити, в яких районах вони зустрічаються, або дивіться режим «Зараз без світла».</p>
+            <h2>🗺️ Інтерактивна карта Харкова за чергами</h2>
+            <p class="muted">Крутіть повзунок часу (00:00–24:00) або перемикайте черги, щоб бачити, в яких районах Харкова є світло зараз чи за пару годин.</p>
           </div>
           <div class="legend">
-            <span class="legend-item"><i class="swatch swatch-off"></i> Ймовірно без світла</span>
-            <span class="legend-item"><i class="swatch swatch-warn"></i> Змішана зона</span>
-            <span class="legend-item"><i class="swatch swatch-on"></i> Ймовірно зі світлом</span>
+            <span class="legend-item"><i class="swatch swatch-off"></i> Переважно без світла</span>
+            <span class="legend-item"><i class="swatch swatch-warn"></i> Змішана (35–65%)</span>
+            <span class="legend-item"><i class="swatch swatch-on"></i> Переважно зі світлом</span>
           </div>
         </div>
 
@@ -203,7 +203,28 @@
               <button type="button" class="day-chip active" data-map-layer="districts">🏛️ 9 районів Харкова</button>
               <button type="button" class="day-chip" data-map-layer="zones">📍 Мікрорайони та передмістя (22)</button>
             </div>
+            <div id="map-city-meter" class="map-city-meter"></div>
           </div>
+
+          <!-- 24h Time Scrubber & Timelapse Animation -->
+          <div class="map-time-scrubber">
+            <div class="scrubber-top">
+              <div class="scrubber-time-display">
+                <span>⏱️ Час на карті:</span>
+                <strong id="map-time-label">Зараз</strong>
+                <span id="map-day-label" class="muted"></span>
+              </div>
+              <div class="scrubber-actions">
+                <button type="button" id="btn-map-play" class="mini-btn">▶ Програти добу</button>
+                <button type="button" id="btn-map-now" class="mini-btn active-mini">⏱️ Зараз</button>
+              </div>
+            </div>
+            <input type="range" id="map-time-slider" min="0" max="47" step="1" value="0" aria-label="Оберіть час на карті">
+            <div class="timeline-ticks">
+              <span>00:00</span><span>03:00</span><span>06:00</span><span>09:00</span><span>12:00</span><span>15:00</span><span>18:00</span><span>21:00</span><span>24:00</span>
+            </div>
+          </div>
+
           <div class="quick-queue-pills" id="map-queue-pills"></div>
           <div id="map-mode-hint" class="muted" style="font-size:0.82rem"></div>
         </div>
