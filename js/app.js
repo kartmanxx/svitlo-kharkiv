@@ -1326,21 +1326,21 @@
         const btns = r.subqueues
           .map(
             (sq) =>
-              `<button type="button" class="suggest-pick-btn ${currentQ === sq ? 'picked' : ''}" data-suggest-q="${sq}">${sq}</button>`
+              `<button type="button" class="suggest-pick-btn ${currentQ === sq ? 'picked' : ''}" data-instant-q="${sq}" title="Одразу обрати чергу ${sq} і зберегти">✓ ${sq}</button>`
           )
           .join('');
 
         const firstSamples = r.samples.slice(0, 2);
         const restSamples = r.samples.slice(2);
         const renderSample = (smp) =>
-          `<div class="addr-sample-line">📍 <strong>${esc(smp.s)}:</strong> ${extractMatchSnippet(smp.a, res.rawQuery)}</div>`;
+          `<div class="addr-sample-line" data-row-q="${esc(r.subqueues[0])}" title="Натисніть, щоб обрати цю чергу (${esc(r.subqueues[0])})">📍 <strong>${esc(smp.s)}:</strong> ${extractMatchSnippet(smp.a, res.rawQuery)}</div>`;
 
         const moreHtml = restSamples.length
           ? `<details class="addr-more-details"><summary>Показати ще ${restSamples.length} зб.…</summary>${restSamples.map(renderSample).join('')}</details>`
           : '';
 
         return `
-          <div class="addr-suggest-row ${i === 0 ? 'rank-1' : ''}">
+          <div class="addr-suggest-row ${i === 0 ? 'rank-1' : ''}" data-row-q="${esc(r.subqueues[0])}">
             <div class="addr-suggest-row-top">
               <div class="addr-suggest-info">
                 <span class="rank-badge">${rankTitles[i] || `#${r.rank}`}</span>
@@ -1359,15 +1359,31 @@
       .join('');
 
     box.innerHTML = `
-      <div class="addr-suggest-head">${headText}</div>
+      <div class="addr-suggest-head">${headText}<div class="muted" style="font-size:0.75rem;margin-top:2px">Натисніть <strong>✓ X.X</strong>, щоб одразу додати з цією чергою, або клікніть по рядку, щоб просто вибрати її</div></div>
       <div class="addr-suggest-list">${rowsHtml}</div>
     `;
 
-    box.querySelectorAll('[data-suggest-q]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+    // Clicking "✓ 6.1" button -> immediately picks that queue AND saves the card in 1 click!
+    box.querySelectorAll('[data-instant-q]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const sq = btn.dataset.instantQ;
         state.modalManualQueuePicked = true;
-        selectModalQueue(btn.dataset.suggestQ, true);
+        selectModalQueue(sq, true);
+        $('#fav-form').requestSubmit();
+      });
+    });
+
+    // Clicking anywhere on a suggestion row or street snippet selects its queue cleanly
+    box.querySelectorAll('.addr-suggest-row').forEach((row) => {
+      row.addEventListener('click', (e) => {
+        if (e.target.closest('summary, details a, [data-instant-q]')) return;
+        const sq = row.dataset.rowQ;
+        if (!sq) return;
+        state.modalManualQueuePicked = true;
+        selectModalQueue(sq, true);
         updateModalAddressSuggestions(false);
+        showToast(`Обрано чергу ${sq} — натисніть «Зберегти» або ✓ ${sq}`);
       });
     });
   }
@@ -1694,8 +1710,9 @@
       if (mode === 'queue' && !SUBQUEUES.includes(queue)) return;
 
       const customIntervals = mode === 'manual' ? slotsToIntervals(state.manualSlots) : [];
-      const name = $('#fav-name').value.trim() || (mode === 'manual' ? 'Мій графік' : `Черга ${queue}`);
       const address = $('#fav-address').value.trim();
+      const rawName = $('#fav-name').value.trim();
+      const name = rawName || (address ? address.slice(0, 40) : (mode === 'manual' ? 'Мій графік' : `Черга ${queue}`));
 
       const record = {
         emoji,
