@@ -273,8 +273,40 @@
     const addBtn = $('#btn-add-fav');
     if (addBtn) {
       addBtn.disabled = count >= MAX_FAVORITES;
-      addBtn.textContent = count >= MAX_FAVORITES ? 'Макс. 5 из 5' : `+ Добавить адрес (${count}/${MAX_FAVORITES})`;
+      addBtn.textContent = count >= MAX_FAVORITES ? 'Макс. 5 из 5' : `+ Добавить (${count}/${MAX_FAVORITES})`;
     }
+    renderQuickQueueBar();
+  }
+
+  function renderQuickQueueBar() {
+    const wrap = $('#quick-queue-pills');
+    if (!wrap) return;
+    const addedQueues = new Set(state.favorites.map((f) => f.queue));
+    wrap.innerHTML = SUBQUEUES.map((sq) => {
+      const added = addedQueues.has(sq);
+      return `<button type="button" class="qq-pill ${added ? 'is-added' : ''}" data-qq="${sq}" title="${added ? `Очередь ${sq} уже в избранном (нажмите чтобы добавить ещё карточку)` : `Добавить очередь ${sq} без адреса в 1 клик`}">${added ? '★ ' : '+ '}${sq}</button>`;
+    }).join('');
+
+    wrap.querySelectorAll('.qq-pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sq = btn.dataset.qq;
+        if (state.favorites.length >= MAX_FAVORITES) {
+          showToast(`Лимит ${MAX_FAVORITES} из ${MAX_FAVORITES}. Удалите лишнюю карточку, чтобы добавить новую.`);
+          return;
+        }
+        state.favorites.push({
+          id: `fav-${Date.now()}`,
+          emoji: '⚡',
+          name: `Очередь ${sq}`,
+          address: '',
+          queue: sq,
+        });
+        saveFavorites();
+        renderFavorites();
+        renderMatrix();
+        showToast(`Добавлена очередь ${sq} (можно подписать кнопкой ✏️)`);
+      });
+    });
   }
 
   // ---------- Schedule Math ----------
@@ -620,13 +652,13 @@
       grid.innerHTML = `
         <div class="empty-state">
           <div class="empty-state-icon">⭐</div>
-          <h3>Пока нет сохранённых адресов</h3>
+          <h3>Пока ничего не добавлено</h3>
           <p class="muted" style="max-width:480px">
-            Добавьте до <strong>5 адресов</strong> (например: Дом, Работа, Родители) — и у каждого сразу будет отдельный график, шкала на 24 часа и таймер до отключения/включения.
+            Просто нажмите на нужную очередь выше (например <strong>+ 2.1</strong>) — график появится мгновенно без ввода адреса! Или добавьте до <strong>5 адресов</strong> с названиями (Дом, Работа, Родители).
           </p>
           <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:6px">
-            <button class="btn btn-primary" id="empty-add-fav">+ Добавить первый адрес</button>
-            <button class="btn btn-secondary" id="empty-goto-search">🔎 Найти свою очередь по адресу</button>
+            <button class="btn btn-primary" id="empty-add-fav">+ Выбрать очередь / адрес</button>
+            <button class="btn btn-secondary" id="empty-goto-search">🔎 Найти очередь по адресу</button>
           </div>
         </div>
       `;
@@ -1084,15 +1116,14 @@
       return;
     }
 
-    $('#fav-modal-title').textContent = isEdit ? 'Редактировать адрес' : 'Добавить адрес в избранное';
+    $('#fav-modal-title').textContent = isEdit ? 'Редактировать' : 'Добавить очередь или адрес';
     $('#fav-edit-id').value = isEdit ? item.id : '';
     $('#fav-name').value = item?.name || '';
     $('#fav-address').value = item?.address || '';
-    selectModalEmoji(item?.emoji || '🏠');
+    selectModalEmoji(item?.emoji || '⚡');
     selectModalQueue(item?.queue && SUBQUEUES.includes(item.queue) ? item.queue : '1.1');
 
     $('#fav-modal').classList.remove('hidden');
-    setTimeout(() => $('#fav-name').focus(), 40);
   }
 
   function closeFavModal() {
@@ -1242,11 +1273,11 @@
     $('#fav-form').addEventListener('submit', (e) => {
       e.preventDefault();
       const editId = $('#fav-edit-id').value;
-      const emoji = $('#emoji-picker .emoji-opt.active')?.dataset.emoji || '🏠';
-      const name = $('#fav-name').value.trim();
-      const address = $('#fav-address').value.trim();
+      const emoji = $('#emoji-picker .emoji-opt.active')?.dataset.emoji || '⚡';
       const queue = $('#fav-queue').value;
-      if (!name || !SUBQUEUES.includes(queue)) return;
+      if (!SUBQUEUES.includes(queue)) return;
+      const name = $('#fav-name').value.trim() || `Очередь ${queue}`;
+      const address = $('#fav-address').value.trim();
 
       if (editId) {
         const idx = state.favorites.findIndex((f) => f.id === editId);

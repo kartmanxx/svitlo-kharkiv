@@ -73,13 +73,18 @@
       <section id="tab-favorites" class="tab-panel active">
         <div class="section-header">
           <div>
-            <h2>Мои избранные адреса</h2>
-            <p class="muted">Сохраните до 5 адресов (Дом, Работа, Родители...) — у каждого свой отдельный график и таймер</p>
+            <h2>Мои избранные адреса и очереди</h2>
+            <p class="muted">Сохраните до 5 адресов или просто выберите нужные очереди в 1 клик — у каждой свой отдельный график и таймер</p>
           </div>
           <div class="section-actions">
-            <button id="btn-add-fav" class="btn btn-primary">+ Добавить адрес</button>
-            <button id="btn-sync-fav" class="btn btn-ghost" title="Скопировать ссылку со всеми избранными адресами для телефона">📱 На телефон</button>
+            <button id="btn-add-fav" class="btn btn-primary">+ Добавить</button>
+            <button id="btn-sync-fav" class="btn btn-ghost" title="Скопировать ссылку со всеми избранными для телефона">📱 На телефон</button>
           </div>
+        </div>
+
+        <div class="quick-queue-bar" id="quick-queue-bar">
+          <div class="quick-queue-label">⚡ Быстро добавить только очередь (без адреса):</div>
+          <div class="quick-queue-pills" id="quick-queue-pills"></div>
         </div>
 
         <div id="favorites-grid" class="favorites-grid"></div>
@@ -206,32 +211,32 @@
         <input type="hidden" id="fav-edit-id">
 
         <label class="field">
+          <span>Выберите подочередь (1.1 – 6.2) *</span>
+          <div class="queue-picker" id="queue-picker"></div>
+          <input type="hidden" id="fav-queue" required value="1.1">
+        </label>
+
+        <label class="field">
+          <span>Название (необязательно — если пусто, будет «Очередь X.X»)</span>
+          <input type="text" id="fav-name" maxlength="40" placeholder="Например: Дом, Работа или оставьте пустым">
+        </label>
+
+        <label class="field">
+          <span>Адрес / улица и дом (необязательно)</span>
+          <input type="text" id="fav-address" maxlength="120" placeholder="Можно не заполнять">
+        </label>
+
+        <label class="field">
           <span>Иконка</span>
           <div class="emoji-picker" id="emoji-picker">
-            <button type="button" class="emoji-opt active" data-emoji="🏠">🏠</button>
+            <button type="button" class="emoji-opt active" data-emoji="⚡">⚡</button>
+            <button type="button" class="emoji-opt" data-emoji="🏠">🏠</button>
             <button type="button" class="emoji-opt" data-emoji="💼">💼</button>
             <button type="button" class="emoji-opt" data-emoji="👪">👪</button>
             <button type="button" class="emoji-opt" data-emoji="🏢">🏢</button>
             <button type="button" class="emoji-opt" data-emoji="🚗">🚗</button>
-            <button type="button" class="emoji-opt" data-emoji="☕">☕</button>
             <button type="button" class="emoji-opt" data-emoji="📍">📍</button>
           </div>
-        </label>
-
-        <label class="field">
-          <span>Название (например: Дом, Работа, Мама)</span>
-          <input type="text" id="fav-name" required maxlength="40" placeholder="Дом">
-        </label>
-
-        <label class="field">
-          <span>Адрес / улица и дом (для памяти и сверки с авариями)</span>
-          <input type="text" id="fav-address" maxlength="120" placeholder="ул. Сумская, 45 (или г. Люботин...)">
-        </label>
-
-        <label class="field">
-          <span>Подочередь (1.1 – 6.2)</span>
-          <div class="queue-picker" id="queue-picker"></div>
-          <input type="hidden" id="fav-queue" required value="1.1">
         </label>
 
         <div class="modal-hint muted">
