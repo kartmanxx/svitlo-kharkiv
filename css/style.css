@@ -1692,7 +1692,40 @@ a:hover {
   margin-bottom: 14px;
   display: flex;
   flex-direction: column;
+  gap: 10px;
+}
+
+.map-layer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
+}
+
+.map-layer-switcher {
+  display: inline-flex;
+  gap: 6px;
+  background: var(--bg-soft);
+  padding: 4px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+}
+
+.district-label-tooltip {
+  background: rgba(15, 23, 42, 0.84) !important;
+  color: #f8fafc !important;
+  border: 1px solid rgba(148, 163, 184, 0.35) !important;
+  border-radius: 7px !important;
+  padding: 2px 7px !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4) !important;
+  white-space: nowrap;
+}
+
+.district-label-tooltip::before {
+  display: none !important;
 }
 
 .map-container-card {

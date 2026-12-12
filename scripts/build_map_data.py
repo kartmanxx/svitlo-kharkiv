@@ -10,7 +10,66 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ADDR_PATH = ROOT / "data" / "addresses.json"
+GEOM_PATH = ROOT / "data" / "kharkiv_districts_geom.json"
 OUT_PATH = ROOT / "data" / "map_zones.json"
+
+# 9 official administrative districts of Kharkiv with keywords & microdistrict descriptions
+DISTRICTS = [
+    {
+        "id": "shevchenkivskyi",
+        "name": "Шевченківський район",
+        "subtitle": "Олексіївка, Павлове Поле, 23 Серпня, Центр (захід), Сокільники",
+        "keywords": ["шевченківськ", "дзержинськ", "науки", "23 серпн", "23 август", "отакара ярош", "дерев'янк", "деревянк", "новгородськ", "космонавт", "тобольськ", "клочківськ", "клочковск", "перемог", "людвига свобод", "людвіга свобод", "ахсаров", "цілиноград", "олексіїв", "алексеев", "архітектор", "ромен ролан", "ромена ролан", "сумск", "свобод", "римарск", "балакірєв", "старицьк"],
+    },
+    {
+        "id": "kyivskyi",
+        "name": "Київський район",
+        "subtitle": "Центр (схід), Журавлівка, П'ятихатки, Жуковського, Шишківка, Данилівка",
+        "keywords": ["київськ", "пушкинск", "сковород", "мироносиц", "алчевськ", "ярослава мудр", "короленк", "нікольськ", "шевченк", "матюшенк", "веснін", "журавлів", "жуковськ", "астрономіч", "проскури", "чкалов", "п'ятихат", "курчатов", "білгородськ", "харківське шосе", "шишківк", "данилів", "жилярд", "героїв прац", "дружби народ", "дафі", "караван", "леся сердук", "леся сердюк"],
+    },
+    {
+        "id": "saltivskyi",
+        "name": "Салтівський район",
+        "subtitle": "Салтівка (601–608), Барабашово, Салтівське шосе, Академіка Павлова, ТРК Французький б-р",
+        "keywords": ["салтівськ", "салтовск", "московськ", "академіка павлов", "тракторобуд", "ювілейн", "юбилейн", "валентинів", "гвардійців", "широнінц", "гарібальд", "познанськ", "зубенк", "бучм", "метробуд", "наталії ужв", "барабаш", "французьк", "тюрін", "сабуров", "родников", "джерельн", "світл"],
+    },
+    {
+        "id": "nemyshlianskyi",
+        "name": "Немишлянський район",
+        "subtitle": "Немишля, 602-й, Нові Дома (північ), Кулиничі, Масельського, Медкомплекс",
+        "keywords": ["немишл", "фрунзенськ", "краснодарськ", "велозавод", "амосов", "медкомплекс", "602", "кулинич", "рибалк", "ощепков", "танкоп", "харківських дивіз", "жасмінов", "стадіонн", "масельськ", "героїв харков, 2", "героїв харкова 2", "героїв харкова, 2", "льва ландау"],
+    },
+    {
+        "id": "industrialnyi",
+        "name": "Індустріальний район",
+        "subtitle": "ХТЗ, Рогань, Горизонт, Сонячний, Східний, Індустріальна",
+        "keywords": ["індустріальн", "орджонікідз", "альошин", "миру", "біблик", "біблік", "пожарськ", "северина потоц", "луї пастер", "верстатобуд", "сантехзавод", "хтз", "дванадцятого квітн", "роган", "горизонт", "грицевц", "зубарєв", "шариков", "велика кільцев", "ростовськ", "докучаєв", "видавництво харків"],
+    },
+    {
+        "id": "slobidskyi",
+        "name": "Слобідський район",
+        "subtitle": "Нові Дома (південь), Палац Спорту, Одеська (схід), Захисників України, Аеропорт",
+        "keywords": ["слобідськ", "комінтернів", "петра григоренк", "садов", "олімпійськ", "героїв сталінград", "байрон", "ньютон", "комунальн", "туркестан", "захисників україн", "тарасенк", "плеханів", "морозов", "матросов", "польов", "аеропорт", "федоренк", "героїв харков, 1", "героїв харкова, 1", "хемз"],
+    },
+    {
+        "id": "osnovianskyi",
+        "name": "Основ'янський район",
+        "subtitle": "Основа, пр. Гагаріна, Жихор, Левада, Одеська (захід), Москалівка (схід)",
+        "keywords": ["основ'ян", "основян", "червонозавод", "гагарін", "одеськ", "одесск", "основ", "зернов", "достоєвськ", "вальдай", "жихор", "деповськ", "ватутін", "георгіївськ", "конектор", "оргтехніка", "мегастар", "таврія", "молочн", "левад", "паркова (червонозавод"],
+    },
+    {
+        "id": "novobavarskyi",
+        "name": "Новобаварський район",
+        "subtitle": "Нова Баварія, Липовий Гай, Новожанове, Москалівка (захід), Гончарівка",
+        "keywords": ["новобавар", "жовтнев", "бавар", "любові мал", "постишев", "катаєв", "кибальчич", "даргомиж", "липовий гай", "канатн", "новожанів", "москалів", "селянськ", "конева", "гончарів", "власенк", "шалімов", "відроджен"],
+    },
+    {
+        "id": "kholodnohirskyi",
+        "name": "Холодногірський район",
+        "subtitle": "Холодна Гора, Залютине, Південний вокзал, Сортування, Іванівка, Лиса Гора",
+        "keywords": ["холодногір", "ленінськ", "полтавськ", "єлізаров", "наріманов", "дудинськ", "пермськ", "волонтерськ", "соціалістич", "клапцов", "григорів", "залютин", "вокзальн", "благовіщен", "коцарськ", "чеботар", "велика панасів", "котлов", "сортув", "іванівк", "беркоса", "лозівськ", "черепанов"],
+    },
+]
 
 
 def norm(text: str) -> str:
@@ -235,59 +294,77 @@ ZONES = [
 ]
 
 
+def tally_entries(entries, keywords, kharkiv_only: bool):
+    kw_norms = [norm(k) for k in keywords]
+    queue_weights: dict[str, int] = {}
+    queue_counts: dict[str, int] = {}
+    sample_streets: list[str] = []
+    official_hits = 0
+    ref_hits = 0
+
+    for e in entries:
+        entry_settlement = e.get("s", "")
+        if kharkiv_only and not entry_settlement.startswith("м. Харків"):
+            continue
+        hay = norm(f"{entry_settlement} {e.get('a', '')}")
+        if not any(k in hay for k in kw_norms):
+            continue
+
+        is_official = e.get("src") == "official_26_27"
+        if is_official:
+            official_hits += 1
+        else:
+            ref_hits += 1
+
+        weight = 3 if is_official else 1
+        for sq in e.get("queues", []):
+            queue_weights[sq] = queue_weights.get(sq, 0) + weight
+            queue_counts[sq] = queue_counts.get(sq, 0) + 1
+
+        if len(sample_streets) < 5:
+            txt = e.get("a", "").strip()
+            snippet = txt[:95] + ("…" if len(txt) > 95 else "")
+            if snippet not in sample_streets:
+                sample_streets.append(snippet)
+
+    ranked = sorted(queue_weights.items(), key=lambda kv: (-kv[1], kv[0]))
+    total_w = sum(queue_weights.values()) or 1
+    top_queues = [
+        {"q": sq, "pct": round((w / total_w) * 100), "hits": queue_counts[sq]}
+        for sq, w in ranked[:6]
+    ]
+    return {
+        "totalMatches": official_hits + ref_hits,
+        "officialHits": official_hits,
+        "refHits": ref_hits,
+        "queues": top_queues,
+        "allQueues": [sq for sq, _ in ranked],
+        "samples": sample_streets,
+    }
+
+
 def main():
     raw = json.loads(ADDR_PATH.read_text(encoding="utf-8"))
     entries = raw.get("entries", [])
+    geom_map = json.loads(GEOM_PATH.read_text(encoding="utf-8")) if GEOM_PATH.exists() else {}
+
+    output_districts = []
+    for d in DISTRICTS:
+        g = geom_map.get(d["id"], {})
+        stats = tally_entries(entries, d["keywords"], kharkiv_only=True)
+        output_districts.append({
+            "id": d["id"],
+            "name": d["name"],
+            "area": d["subtitle"],
+            "lat": g.get("lat", 49.9935),
+            "lng": g.get("lng", 36.2304),
+            "polygons": g.get("polygons", []),
+            **stats,
+        })
 
     output_zones = []
     for z in ZONES:
-        kw_norms = [norm(k) for k in z["keywords"]]
-        queue_weights: dict[str, int] = {}
-        queue_counts: dict[str, int] = {}
-        sample_streets: list[str] = []
-        official_hits = 0
-        ref_hits = 0
-
-        for e in entries:
-            is_kharkiv_zone = z["area"] == "м. Харків"
-            entry_settlement = e.get("s", "")
-            # Prevent oblast town streets (e.g. Шевченка in Валки) from polluting Kharkiv city districts
-            if is_kharkiv_zone and not entry_settlement.startswith("м. Харків"):
-                continue
-
-            hay = norm(f"{entry_settlement} {e.get('a', '')}")
-            if not any(k in hay for k in kw_norms):
-                continue
-
-            is_official = e.get("src") == "official_26_27"
-            if is_official:
-                official_hits += 1
-            else:
-                ref_hits += 1
-
-            weight = 3 if is_official else 1
-            for sq in e.get("queues", []):
-                queue_weights[sq] = queue_weights.get(sq, 0) + weight
-                queue_counts[sq] = queue_counts.get(sq, 0) + 1
-
-            if len(sample_streets) < 5:
-                txt = e.get("a", "").strip()
-                snippet = txt[:95] + ("…" if len(txt) > 95 else "")
-                if snippet not in sample_streets:
-                    sample_streets.append(snippet)
-
-        # Rank subqueues for this zone
-        ranked = sorted(queue_weights.items(), key=lambda kv: (-kv[1], kv[0]))
-        total_w = sum(queue_weights.values()) or 1
-        top_queues = [
-            {
-                "q": sq,
-                "pct": round((w / total_w) * 100),
-                "hits": queue_counts[sq],
-            }
-            for sq, w in ranked[:6]
-        ]
-
+        stats = tally_entries(entries, z["keywords"], kharkiv_only=(z["area"] == "м. Харків"))
         output_zones.append({
             "id": z["id"],
             "name": z["name"],
@@ -295,27 +372,23 @@ def main():
             "lat": z["lat"],
             "lng": z["lng"],
             "radius": z["radius"],
-            "totalMatches": official_hits + ref_hits,
-            "officialHits": official_hits,
-            "refHits": ref_hits,
-            "queues": top_queues,
-            "allQueues": [sq for sq, _ in ranked],
-            "samples": sample_streets,
+            **stats,
         })
 
     payload = {
         "meta": {
+            "districtCount": len(output_districts),
             "zoneCount": len(output_zones),
-            "note": "Орієнтовна карта зон, побудована на основі аналізу 713 записів довідників Харківобленерго (2024 та 2026–2027).",
+            "note": "Орієнтовна карта 9 адміністративних районів та 22 мікрорайонів Харкова, побудована на аналізі довідників Харківобленерго.",
         },
+        "districts": output_districts,
         "zones": output_zones,
     }
-    OUT_PATH.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    matched_zones = sum(1 for z in output_zones if z["totalMatches"] > 0)
-    print(f"Saved {OUT_PATH} | zones={len(output_zones)}, with_matches={matched_zones}")
-    for z in output_zones:
-        top_str = ", ".join(f"{x['q']}({x['pct']}%)" for x in z["queues"][:3])
-        print(f"  {z['name']:36s} | matches={z['totalMatches']:3d} | top: {top_str}")
+    OUT_PATH.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    print(f"Saved {OUT_PATH} | districts={len(output_districts)}, zones={len(output_zones)}")
+    for d in output_districts:
+        top_str = ", ".join(f"{x['q']}({x['pct']}%)" for x in d["queues"][:4])
+        print(f"  {d['name']:24s} | matches={d['totalMatches']:3d} | polys={len(d['polygons'])} | top: {top_str}")
 
 
 if __name__ == "__main__":

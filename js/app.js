@@ -19,7 +19,9 @@
     schedule: null,
     addresses: [],
     addressMeta: null,
+    mapDistricts: [],
     mapZones: [],
+    mapLayer: 'districts',
     mapFilter: 'live',
     leafletMap: null,
     leafletLayerGroup: null,
@@ -612,6 +614,7 @@
       }
       if (mapRes && mapRes.ok) {
         const mapJson = await mapRes.json();
+        state.mapDistricts = mapJson.districts || [];
         state.mapZones = mapJson.zones || [];
       }
 
@@ -1522,8 +1525,13 @@
   }
 
   function renderMapTab() {
-    if (!state.schedule || !state.mapZones.length) return;
+    const activeItems = state.mapLayer === 'districts' && state.mapDistricts.length
+      ? state.mapDistricts
+      : state.mapZones;
+    if (!state.schedule || !activeItems.length) return;
     renderMapControls();
+
+    $$('[data-map-layer]').forEach((b) => b.classList.toggle('active', b.dataset.mapLayer === state.mapLayer));
 
     const listEl = $('#map-zones-list');
     const countEl = $('#map-zones-count');
@@ -1534,21 +1542,13 @@
       state.leafletLayerGroup?.clearLayers();
     }
 
-    for (const z of state.mapZones) {
+    for (const z of activeItems) {
       const ev = evaluateZoneStatus(z);
-      if (state.mapFilter !== 'live' && ev.status === 'none') continue;
-      visibleZones.push({ z, ev });
+      const isDistrictMode = state.mapLayer === 'districts' && Array.isArray(z.polygons) && z.polygons.length > 0;
+      const isMatch = state.mapFilter === 'live' || ev.status !== 'none';
+      if (isMatch) visibleZones.push({ z, ev });
 
       if (state.activeTab === 'map' && state.leafletLayerGroup && typeof window.L !== 'undefined') {
-        const fillOpacity = state.mapFilter === 'live' ? 0.34 : Math.min(0.65, 0.22 + (ev.matchPct || 10) / 100);
-        const circle = L.circle([z.lat, z.lng], {
-          radius: z.radius,
-          color: ev.color,
-          fillColor: ev.color,
-          fillOpacity,
-          weight: 2,
-        }).addTo(state.leafletLayerGroup);
-
         const topQHtml = (z.queues || [])
           .slice(0, 4)
           .map((qObj) => {
@@ -1557,17 +1557,53 @@
           })
           .join(', ');
         const sampleHtml = (z.samples || []).slice(0, 2).map((s) => `<div style="margin-top:3px;font-size:11px;opacity:0.85">• ${esc(s)}</div>`).join('');
-
-        circle.bindPopup(`
-          <div style="min-width:210px;font-family:Segoe UI,Arial,sans-serif">
+        const popupHtml = `
+          <div style="min-width:220px;font-family:Segoe UI,Arial,sans-serif">
             <div style="font-weight:700;font-size:14px">${esc(z.name)}</div>
-            <div style="font-size:12px;color:#64748b;margin-bottom:5px">${esc(z.area)} · ${z.totalMatches} записів</div>
+            <div style="font-size:11.5px;opacity:0.78;margin-bottom:5px">${esc(z.area)} · ${z.totalMatches} записів</div>
             <div style="font-size:12px;margin-bottom:5px">${esc(ev.label)}</div>
             <div style="font-size:12px">Основні черги: ${topQHtml}</div>
             ${sampleHtml}
           </div>
-        `);
-        z._circle = circle;
+        `;
+
+        let layer = null;
+        if (isDistrictMode) {
+          // Render REAL Kharkiv administrative district polygon boundary!
+          const fillOpacity = !isMatch
+            ? 0.08
+            : state.mapFilter === 'live'
+            ? 0.34
+            : Math.min(0.68, 0.22 + (ev.matchPct || 10) / 100);
+          layer = L.polygon(z.polygons, {
+            color: isMatch ? ev.color : '#475569',
+            fillColor: isMatch ? ev.color : '#334155',
+            fillOpacity,
+            weight: isMatch ? 2.4 : 1.2,
+          }).addTo(state.leafletLayerGroup);
+
+          const shortLabel = z.name.replace(/\s*район$/i, '');
+          const pctLabel = state.mapFilter !== 'live' && isMatch ? ` (${ev.matchPct}%)` : '';
+          layer.bindTooltip(`${shortLabel}${pctLabel}`, {
+            permanent: true,
+            direction: 'center',
+            className: 'district-label-tooltip',
+          });
+        } else if (isMatch) {
+          const fillOpacity = state.mapFilter === 'live' ? 0.34 : Math.min(0.65, 0.22 + (ev.matchPct || 10) / 100);
+          layer = L.circle([z.lat, z.lng], {
+            radius: z.radius,
+            color: ev.color,
+            fillColor: ev.color,
+            fillOpacity,
+            weight: 2,
+          }).addTo(state.leafletLayerGroup);
+        }
+
+        if (layer) {
+          layer.bindPopup(popupHtml);
+          z._layer = layer;
+        }
       }
     }
 
@@ -1599,10 +1635,14 @@
 
       listEl.querySelectorAll('[data-zone-id]').forEach((card) => {
         card.addEventListener('click', () => {
-          const zone = state.mapZones.find((x) => x.id === card.dataset.zoneId);
-          if (zone && state.leafletMap && zone._circle) {
-            state.leafletMap.setView([zone.lat, zone.lng], 13, { animate: true });
-            zone._circle.openPopup();
+          const zone = activeItems.find((x) => x.id === card.dataset.zoneId);
+          if (zone && state.leafletMap && zone._layer) {
+            if (zone._layer.getBounds) {
+              state.leafletMap.fitBounds(zone._layer.getBounds(), { padding: [30, 30], maxZoom: 13 });
+            } else {
+              state.leafletMap.setView([zone.lat, zone.lng], 13, { animate: true });
+            }
+            zone._layer.openPopup();
             $('#kharkiv-map')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
           }
         });
@@ -2284,6 +2324,14 @@
     $('#alert-search-input').addEventListener('input', (e) => {
       state.alertQuery = e.target.value;
       renderAlerts();
+    });
+
+    // Map layer switcher (9 official districts vs 22 microdistricts/suburbs)
+    $$('[data-map-layer]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.mapLayer = btn.dataset.mapLayer;
+        renderMapTab();
+      });
     });
 
     // Fact-based Queue Detector events
