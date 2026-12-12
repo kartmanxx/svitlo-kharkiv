@@ -761,25 +761,10 @@ a:hover {
   margin-bottom: 4px;
 }
 
-.official-links-inline {
+.official-links {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-}
-
-.official-iframe-wrap {
-  width: 100%;
-  border-radius: 12px;
-  overflow: hidden;
-  border: 1px solid var(--border-strong);
-  background: #ffffff;
-}
-
-.official-iframe-wrap iframe {
-  display: block;
-  width: 100%;
-  height: 430px;
-  border: none;
+  gap: 8px;
 }
 
 .after-lookup-bar {
