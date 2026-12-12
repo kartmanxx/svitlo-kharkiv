@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru" data-theme="dark">
+<html lang="uk" data-theme="dark">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -26,16 +26,16 @@
             <div class="brand-sub">
               <span id="live-clock">--:--:--</span>
               <span class="dot">•</span>
-              <span id="data-updated">Загрузка...</span>
+              <span id="data-updated">Завантаження...</span>
             </div>
           </div>
         </div>
         <div class="topbar-actions">
-          <button id="btn-install" class="icon-btn hidden" title="Установить приложение на экран" aria-label="Установить приложение">📲</button>
-          <button id="btn-notify" class="icon-btn" title="Уведомления за 15 мин до отключения" aria-label="Уведомления">🔔</button>
-          <button id="btn-refresh" class="icon-btn" title="Обновить графики" aria-label="Обновить">🔄</button>
-          <button id="btn-share-all" class="icon-btn" title="Поделиться или перенести избранные на телефон" aria-label="Поделиться">🔗</button>
-          <button id="btn-theme" class="icon-btn" title="Переключить тему" aria-label="Тема">☀️</button>
+          <button id="btn-install" class="icon-btn hidden" title="Встановити застосунок на екран" aria-label="Встановити застосунок">📲</button>
+          <button id="btn-notify" class="icon-btn" title="Сповіщення за 15 хв до відключення" aria-label="Сповіщення">🔔</button>
+          <button id="btn-refresh" class="icon-btn" title="Оновити графіки" aria-label="Оновити">🔄</button>
+          <button id="btn-share-all" class="icon-btn" title="Поділитися або перенести обрані адреси на телефон" aria-label="Поділитися">🔗</button>
+          <button id="btn-theme" class="icon-btn" title="Перемкнути тему" aria-label="Тема">☀️</button>
         </div>
       </div>
     </header>
@@ -44,19 +44,19 @@
     <div id="global-banner" class="global-banner hidden"></div>
 
     <!-- Navigation Tabs -->
-    <nav class="tabs" role="tablist" aria-label="Разделы">
+    <nav class="tabs" role="tablist" aria-label="Розділи">
       <button class="tab-btn active" data-tab="favorites" role="tab" aria-selected="true">
-        <span>⭐ Мои адреса</span>
+        <span>⭐ Мої адреси</span>
         <span id="fav-count-pill" class="pill">0/5</span>
       </button>
       <button class="tab-btn" data-tab="search" role="tab" aria-selected="false">
-        <span>🔎 Найти очередь</span>
+        <span>🔎 Знайти чергу</span>
       </button>
       <button class="tab-btn" data-tab="all" role="tab" aria-selected="false">
-        <span>📊 Все 12 очередей</span>
+        <span>📊 Усі 12 черг</span>
       </button>
       <button class="tab-btn" data-tab="alerts" role="tab" aria-selected="false">
-        <span>🚨 Аварийные</span>
+        <span>🚨 Аварійні</span>
         <span id="alerts-count-pill" class="pill pill-warn hidden">0</span>
       </button>
     </nav>
@@ -73,17 +73,17 @@
       <section id="tab-favorites" class="tab-panel active">
         <div class="section-header">
           <div>
-            <h2>Мои избранные адреса и очереди</h2>
-            <p class="muted">Сохраните до 5 адресов или просто выберите нужные очереди в 1 клик — у каждой свой отдельный график и таймер</p>
+            <h2>Мої обрані адреси та черги</h2>
+            <p class="muted">Збережіть до 5 адрес або просто оберіть потрібні черги в 1 клік — у кожної свій окремий графік і таймер</p>
           </div>
           <div class="section-actions">
-            <button id="btn-add-fav" class="btn btn-primary">+ Добавить</button>
-            <button id="btn-sync-fav" class="btn btn-ghost" title="Скопировать ссылку со всеми избранными для телефона">📱 На телефон</button>
+            <button id="btn-add-fav" class="btn btn-primary">+ Додати</button>
+            <button id="btn-sync-fav" class="btn btn-ghost" title="Скопіювати посилання з усіма обраними для телефону">📱 На телефон</button>
           </div>
         </div>
 
         <div class="quick-queue-bar" id="quick-queue-bar">
-          <div class="quick-queue-label">⚡ Быстро добавить только очередь (без адреса):</div>
+          <div class="quick-queue-label">⚡ Швидко додати лише чергу (без адреси):</div>
           <div class="quick-queue-pills" id="quick-queue-pills"></div>
         </div>
 
@@ -95,20 +95,20 @@
         <div class="official-embed-card">
           <div class="official-embed-head">
             <div>
-              <h3>🏠 Как узнать свою подочередь (1.1–6.2) по улице и дому?</h3>
+              <h3>🏠 Як дізнатися свою підчергу (1.1–6.2) за вулицею та будинком?</h3>
               <p class="muted">
-                <strong>Шаг 1.</strong> Для <strong>Харьковской области</strong> и крупных объектов Харькова просто воспользуйтесь быстрым поиском ниже (без капчи).<br>
-                Для <strong>жилых домов самого г. Харькова</strong> «Харківобленерго» держит точную базу только на своём портале (с защитой от ботов) — откройте официальную проверку в 1 клик:
+                <strong>Крок 1.</strong> Для <strong>Харківської області</strong> та великих об'єктів Харкова просто скористайтеся швидким пошуком нижче (без капчі).<br>
+                Для <strong>житлових будинків м. Харкова</strong> «Харківобленерго» тримає точну базу лише на своєму порталі (із захистом від ботів) — відкрийте офіційну перевірку в 1 клік:
               </p>
             </div>
           </div>
 
           <div class="official-links">
             <a href="https://www.oblenergo.kharkiv.ua/uk/gaoinfo" target="_blank" rel="noopener" class="btn btn-primary">
-              🌐 Проверить улицу и дом на oblenergo.kharkiv.ua ↗
+              🌐 Перевірити вулицю й будинок на oblenergo.kharkiv.ua ↗
             </a>
             <a href="https://t.me/Kharkiv1562Bot" target="_blank" rel="noopener" class="btn btn-secondary">
-              🏙️ Бот 1562 Харьков (по адресу) ↗
+              🏙️ Бот 1562 Харків (за адресою) ↗
             </a>
             <a href="https://t.me/Kooz2bot" target="_blank" rel="noopener" class="btn btn-secondary">
               🤖 Бот Харківобленерго @Kooz2bot ↗
@@ -116,27 +116,27 @@
           </div>
 
           <div class="after-lookup-bar">
-            <div class="quick-queue-label">✅ <strong>Шаг 2.</strong> Узнали свою цифру (например, 2.1 или 4.2)? Нажмите на неё ниже — сразу сохранится в «Мои адреса»:</div>
+            <div class="quick-queue-label">✅ <strong>Крок 2.</strong> Дізналися свою цифру (наприклад, 2.1 або 4.2)? Натисніть на неї нижче — одразу збережеться в «Мої адреси»:</div>
             <div class="quick-queue-pills" id="search-quick-queue-pills"></div>
           </div>
         </div>
 
         <div class="search-box-wrap">
-          <h3 class="sub-heading" style="margin-bottom:8px">🔎 Быстрый поиск по справочникам (область 2026–27 + архив улиц г. Харькова 2024)</h3>
+          <h3 class="sub-heading" style="margin-bottom:8px">🔎 Швидкий пошук по довідниках (область 2026–27 + архів вулиць м. Харкова 2024)</h3>
           <div class="search-input-row">
             <span class="search-icon" aria-hidden="true">🔎</span>
             <input
               type="search"
               id="address-search-input"
-              placeholder="Введите улицу, дом, город или район (напр. Сумская, Люботин, Песочин, Мерефа, Дафи)..."
+              placeholder="Введіть вулицю, будинок, місто або район (напр. Сумська, Люботин, Пісочин, Мерефа, Дафі)..."
               autocomplete="off"
             >
-            <button id="btn-clear-search" class="clear-btn hidden" aria-label="Очистить">✕</button>
+            <button id="btn-clear-search" class="clear-btn hidden" aria-label="Очистити">✕</button>
           </div>
           <div class="search-filters">
-            <button class="filter-chip active" data-filter="all">Все базы (<span id="cnt-all">0</span>)</button>
-            <button class="filter-chip" data-filter="official_26_27">Официальный 2026–27 (<span id="cnt-official">0</span>)</button>
-            <button class="filter-chip" data-filter="ref_2024">г. Харьков · справка 2024 (<span id="cnt-ref">0</span>)</button>
+            <button class="filter-chip active" data-filter="all">Усі бази (<span id="cnt-all">0</span>)</button>
+            <button class="filter-chip" data-filter="official_26_27">Офіційний 2026–27 (<span id="cnt-official">0</span>)</button>
+            <button class="filter-chip" data-filter="ref_2024">м. Харків · довідка 2024 (<span id="cnt-ref">0</span>)</button>
           </div>
         </div>
 
@@ -148,13 +148,13 @@
       <section id="tab-all" class="tab-panel">
         <div class="section-header">
           <div>
-            <h2>Сводный график всех 12 подочередей</h2>
-            <p class="muted">Сравните любые очереди на одном экране. Нажмите ⭐ на нужной строке, чтобы добавить в избранное.</p>
+            <h2>Зведений графік усіх 12 підчерг</h2>
+            <p class="muted">Порівнюйте будь-які черги на одному екрані. Натисніть ☆ на потрібному рядку, щоб додати в обрані.</p>
           </div>
           <div class="legend">
-            <span class="legend-item"><i class="swatch swatch-on"></i> Свет есть</span>
-            <span class="legend-item"><i class="swatch swatch-off"></i> Отключение</span>
-            <span class="legend-item"><i class="swatch swatch-now"></i> Сейчас</span>
+            <span class="legend-item"><i class="swatch swatch-on"></i> Світло є</span>
+            <span class="legend-item"><i class="swatch swatch-off"></i> Відключення</span>
+            <span class="legend-item"><i class="swatch swatch-now"></i> Зараз</span>
           </div>
         </div>
         <div id="all-queues-matrix" class="matrix-wrap"></div>
@@ -164,28 +164,28 @@
       <section id="tab-alerts" class="tab-panel">
         <div class="section-header">
           <div>
-            <h2>Аварийные отключения (ГАВ) и оперативные новости</h2>
-            <p class="muted">Автоматически собирается из официального канала «Харківобленерго⚡️Новини» и сайта oblenergo.kharkiv.ua</p>
+            <h2>Аварійні відключення (ГАВ) та оперативні новини</h2>
+            <p class="muted">Автоматично збирається з офіційного каналу «Харківобленерго⚡️Новини» та сайту oblenergo.kharkiv.ua</p>
           </div>
           <div class="section-actions">
             <a href="https://t.me/kharkivenergy" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">✈️ Канал Харківобленерго</a>
-            <a href="https://1562.kharkivrada.gov.ua/" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">🏛️ Диспетчерская 1562</a>
+            <a href="https://1562.kharkivrada.gov.ua/" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">🏛️ Диспетчерська 1562</a>
           </div>
         </div>
 
         <div id="emergency-summary-card" class="emergency-summary"></div>
 
         <div class="alert-filter-row">
-          <input type="search" id="alert-search-input" placeholder="Фильтр по району, населённому пункту или слову (напр. Берестин, ГАВ, обстріл)...">
+          <input type="search" id="alert-search-input" placeholder="Фільтр за районом, населеним пунктом чи словом (напр. Берестин, ГАВ, обстріл)...">
         </div>
 
         <div class="alerts-layout">
           <div>
-            <h3 class="sub-heading">Оперативные оповещения (Telegram)</h3>
+            <h3 class="sub-heading">Оперативні сповіщення (Telegram)</h3>
             <div id="alerts-list" class="alerts-list"></div>
           </div>
           <div>
-            <h3 class="sub-heading">Новости сайта oblenergo.kharkiv.ua</h3>
+            <h3 class="sub-heading">Новини сайту oblenergo.kharkiv.ua</h3>
             <div id="site-news-list" class="news-list"></div>
           </div>
         </div>
@@ -194,12 +194,12 @@
 
     <footer class="footer">
       <div>
-        Источники:
+        Джерела:
         <a href="https://t.me/kharkivenergy" target="_blank" rel="noopener">Харківобленерго⚡️Новини</a> ·
         <a href="https://oblenergo.kharkiv.ua/uk" target="_blank" rel="noopener">oblenergo.kharkiv.ua</a> ·
-        <a id="footer-pdf-link" href="https://oblenergo.kharkiv.ua/sites/default/files/pdf/%D0%90%D0%B4%D1%80%D0%B5%D1%81%D0%B8%20%D1%82%D0%B0%20%D1%87%D0%B5%D1%80%D0%B3%D0%B8%2026-27.pdf" target="_blank" rel="noopener">Официальный PDF 26–27</a>
+        <a id="footer-pdf-link" href="https://oblenergo.kharkiv.ua/sites/default/files/pdf/%D0%90%D0%B4%D1%80%D0%B5%D1%81%D0%B8%20%D1%82%D0%B0%20%D1%87%D0%B5%D1%80%D0%B3%D0%B8%2026-27.pdf" target="_blank" rel="noopener">Офіційний PDF 26–27</a>
       </div>
-      <div class="muted">Графики ориентировочные с учётом времени на переключение (±15–30 мин).</div>
+      <div class="muted">Графіки орієнтовні з урахуванням часу на перемикання (±15–30 хв).</div>
     </footer>
   </div>
 
@@ -207,30 +207,30 @@
   <div id="fav-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="fav-modal-title">
     <div class="modal-card">
       <div class="modal-header">
-        <h3 id="fav-modal-title">Добавить адрес в избранное</h3>
-        <button id="btn-close-modal" class="icon-btn" aria-label="Закрыть">✕</button>
+        <h3 id="fav-modal-title">Додати чергу або адресу</h3>
+        <button id="btn-close-modal" class="icon-btn" aria-label="Закрити">✕</button>
       </div>
       <form id="fav-form" class="modal-body">
         <input type="hidden" id="fav-edit-id">
 
         <label class="field">
-          <span>Выберите подочередь (1.1 – 6.2) *</span>
+          <span>Оберіть підчергу (1.1 – 6.2) *</span>
           <div class="queue-picker" id="queue-picker"></div>
           <input type="hidden" id="fav-queue" required value="1.1">
         </label>
 
         <label class="field">
-          <span>Название (необязательно — если пусто, будет «Очередь X.X»)</span>
-          <input type="text" id="fav-name" maxlength="40" placeholder="Например: Дом, Работа или оставьте пустым">
+          <span>Назва (необов'язково — якщо порожньо, буде «Черга X.X»)</span>
+          <input type="text" id="fav-name" maxlength="40" placeholder="Наприклад: Дім, Робота або залиште порожнім">
         </label>
 
         <label class="field">
-          <span>Адрес / улица и дом (необязательно)</span>
-          <input type="text" id="fav-address" maxlength="120" placeholder="Можно не заполнять">
+          <span>Адреса / вулиця та будинок (необов'язково)</span>
+          <input type="text" id="fav-address" maxlength="120" placeholder="Можна не заповнювати">
         </label>
 
         <label class="field">
-          <span>Иконка</span>
+          <span>Іконка</span>
           <div class="emoji-picker" id="emoji-picker">
             <button type="button" class="emoji-opt active" data-emoji="⚡">⚡</button>
             <button type="button" class="emoji-opt" data-emoji="🏠">🏠</button>
@@ -243,14 +243,14 @@
         </label>
 
         <div class="modal-hint muted">
-          Не знаете свою подочередь?
-          <a href="https://www.oblenergo.kharkiv.ua/uk/gaoinfo" target="_blank" rel="noopener">Проверить на сайте Харківобленерго ↗</a>
-          или найдите во вкладке «Найти очередь».
+          Не знаєте свою підчергу?
+          <a href="https://www.oblenergo.kharkiv.ua/uk/gaoinfo" target="_blank" rel="noopener">Перевірити на сайті Харківобленерго ↗</a>
+          або знайдіть у вкладці «Знайти чергу».
         </div>
 
         <div class="modal-footer">
-          <button type="button" id="btn-cancel-modal" class="btn btn-ghost">Отмена</button>
-          <button type="submit" class="btn btn-primary">Сохранить</button>
+          <button type="button" id="btn-cancel-modal" class="btn btn-ghost">Скасувати</button>
+          <button type="submit" class="btn btn-primary">Зберегти</button>
         </div>
       </form>
     </div>

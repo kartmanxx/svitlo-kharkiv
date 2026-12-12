@@ -1,6 +1,6 @@
 /* =========================================================
-   Світло Харків — App Logic (PWA, 5 Favorites, Live Timers,
-   RU/UK Address Search, Emergency Alerts, Share/Sync URL)
+   Світло Харків — App Logic (PWA, 5 Обраних, Таймери,
+   Пошук UA/RU, Аварійні сповіщення, Синхронізація URL)
    ========================================================= */
 
 (() => {
@@ -41,7 +41,7 @@
       .replace(/'/g, '&#39;');
   }
 
-  // Smart RU <-> UK phonetic & suffix normalizer for Kharkiv street/town search
+  // Smart UK <-> RU phonetic & suffix normalizer for Kharkiv street/town search
   function normSearch(str) {
     let s = String(str ?? '')
       .toLowerCase()
@@ -53,7 +53,6 @@
       .replace(/\s+/g, ' ')
       .trim();
 
-    // Common Kharkiv RU -> UK stem equivalences
     const aliases = [
       [/песоч/g, 'писоч'],
       [/балакле/g, 'балакли'],
@@ -74,7 +73,6 @@
     ];
     for (const [rx, rep] of aliases) s = s.replace(rx, rep);
 
-    // Normalize common RU/UK adjective & noun endings on each word
     return s
       .split(' ')
       .map((w) => {
@@ -136,25 +134,24 @@
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   }
 
-  function formatHoursRu(mins) {
+  function formatHoursUk(mins) {
     const h = mins / 60;
-    if (Number.isInteger(h)) return `${h} ч`;
-    return `${h.toFixed(1).replace('.0', '')} ч`;
+    if (Number.isInteger(h)) return `${h} год`;
+    return `${h.toFixed(1).replace('.0', '')} год`;
   }
 
   function formatDateHuman(dateStr, todayStr) {
     if (!dateStr) return '';
     const [y, m, d] = dateStr.split('-').map(Number);
     const dt = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
-    const months = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
-    const days = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
+    const months = ['січ', 'лют', 'бер', 'кві', 'тра', 'чер', 'лип', 'сер', 'вер', 'жов', 'лис', 'гру'];
+    const days = ['нд', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
     const base = `${d} ${months[m - 1]} (${days[dt.getUTCDay()]})`;
-    if (dateStr === todayStr) return `Сегодня, ${base}`;
-    // Check tomorrow / yesterday
+    if (dateStr === todayStr) return `Сьогодні, ${base}`;
     const [ty, tm, td] = todayStr.split('-').map(Number);
     const diff = Math.round((Date.UTC(y, m - 1, d) - Date.UTC(ty, tm - 1, td)) / 86400000);
     if (diff === 1) return `Завтра, ${base}`;
-    if (diff === -1) return `Вчера, ${base}`;
+    if (diff === -1) return `Вчора, ${base}`;
     return base;
   }
 
@@ -162,7 +159,7 @@
     if (!iso) return '—';
     try {
       const dt = new Date(iso);
-      return new Intl.DateTimeFormat('ru-RU', {
+      return new Intl.DateTimeFormat('uk-UA', {
         timeZone: 'Europe/Kyiv',
         day: '2-digit',
         month: '2-digit',
@@ -213,7 +210,6 @@
       state.favorites = [];
     }
 
-    // Check URL hash (#fav=...) or query (?q=2.1&name=Дом)
     const hash = window.location.hash || '';
     const params = new URLSearchParams(window.location.search);
 
@@ -227,15 +223,15 @@
             .map((f, idx) => ({
               id: `imp-${Date.now()}-${idx}`,
               emoji: f.e || f.emoji || '🏠',
-              name: String(f.n || f.name || `Адрес ${idx + 1}`).slice(0, 40),
+              name: String(f.n || f.name || `Адреса ${idx + 1}`).slice(0, 40),
               address: String(f.a || f.address || '').slice(0, 120),
               queue: f.q || f.queue,
             }));
           if (valid.length) {
-            if (state.favorites.length === 0 || confirm(`Загрузить ${valid.length} избранных адресов из ссылки? (Текущий список будет заменён)`)) {
+            if (state.favorites.length === 0 || confirm(`Завантажити ${valid.length} обраних адрес із посилання? (Поточний список буде замінено)`)) {
               state.favorites = valid;
               saveFavorites();
-              showToast(`Загружено адресов: ${valid.length}`);
+              showToast(`Завантажено адрес: ${valid.length}`);
             }
             history.replaceState(null, '', window.location.pathname + window.location.search);
           }
@@ -245,7 +241,7 @@
       }
     } else if (params.get('q') && SUBQUEUES.includes(params.get('q'))) {
       const q = params.get('q');
-      const name = (params.get('name') || `Очередь ${q}`).slice(0, 40);
+      const name = (params.get('name') || `Черга ${q}`).slice(0, 40);
       const addr = (params.get('addr') || '').slice(0, 120);
       const exists = state.favorites.some((f) => f.queue === q && f.name === name);
       if (!exists && state.favorites.length < MAX_FAVORITES) {
@@ -257,7 +253,7 @@
           queue: q,
         });
         saveFavorites();
-        showToast(`Добавлено по ссылке: ${name} (${q})`);
+        showToast(`Додано за посиланням: ${name} (${q})`);
       }
     }
   }
@@ -273,7 +269,7 @@
     const addBtn = $('#btn-add-fav');
     if (addBtn) {
       addBtn.disabled = count >= MAX_FAVORITES;
-      addBtn.textContent = count >= MAX_FAVORITES ? 'Макс. 5 из 5' : `+ Добавить (${count}/${MAX_FAVORITES})`;
+      addBtn.textContent = count >= MAX_FAVORITES ? 'Макс. 5 із 5' : `+ Додати (${count}/${MAX_FAVORITES})`;
     }
     renderQuickQueueBar();
   }
@@ -283,7 +279,7 @@
 
     const html = SUBQUEUES.map((sq) => {
       const added = addedQueues.has(sq);
-      return `<button type="button" class="qq-pill ${added ? 'is-added' : ''}" data-qq="${sq}" title="${added ? `Очередь ${sq} уже в избранном` : `Добавить очередь ${sq} в избранное`}">${added ? '★ ' : '+ '}${sq}</button>`;
+      return `<button type="button" class="qq-pill ${added ? 'is-added' : ''}" data-qq="${sq}" title="${added ? `Черга ${sq} уже в обраних` : `Додати чергу ${sq} в обрані`}">${added ? '★ ' : '+ '}${sq}</button>`;
     }).join('');
 
     const bindPills = (container, openModalAfter) => {
@@ -293,7 +289,7 @@
         btn.addEventListener('click', () => {
           const sq = btn.dataset.qq;
           if (state.favorites.length >= MAX_FAVORITES) {
-            showToast(`Лимит ${MAX_FAVORITES} из ${MAX_FAVORITES}. Удалите лишнюю карточку в «Мои адреса».`);
+            showToast(`Ліміт ${MAX_FAVORITES} із ${MAX_FAVORITES}. Видаліть зайву картку в «Мої адреси».`);
             return;
           }
           if (openModalAfter) {
@@ -303,14 +299,14 @@
           state.favorites.push({
             id: `fav-${Date.now()}`,
             emoji: '⚡',
-            name: `Очередь ${sq}`,
+            name: `Черга ${sq}`,
             address: '',
             queue: sq,
           });
           saveFavorites();
           renderFavorites();
           renderMatrix();
-          showToast(`Добавлена очередь ${sq} (можно подписать кнопкой ✏️)`);
+          showToast(`Додано чергу ${sq} (можна підписати кнопкою ✏️)`);
         });
       });
     };
@@ -327,7 +323,6 @@
   }
 
   function build48Slots(intervals) {
-    // 48 half-hour slots: 0..47 -> true = OFF, false = ON
     const slots = new Array(48).fill(false);
     if (!intervals) return slots;
     for (const [s, e] of intervals) {
@@ -353,16 +348,14 @@
     const now = getKyivNow();
     const todayIntervals = getIntervalsFor(now.dateStr, queue);
     if (todayIntervals === null) {
-      return { known: false, isOff: false, nextLabel: 'Нет данных на сегодня', secondsLeft: null };
+      return { known: false, isOff: false, nextEventText: 'Немає даних на сьогодні', secondsLeft: null };
     }
 
     const nowSec = now.totalSeconds;
-    // Check if currently inside an outage interval
     for (const [s, e] of todayIntervals) {
       const sSec = timeToMin(s) * 60;
       const eSec = timeToMin(e) * 60;
       if (nowSec >= sSec && nowSec < eSec) {
-        // Check if outage continues across midnight into tomorrow
         let targetSec = eSec;
         let targetTime = e;
         if (e === '24:00') {
@@ -377,26 +370,24 @@
           known: true,
           isOff: true,
           currentInterval: `${s}–${e}`,
-          nextEventText: `Включение в ${targetTime}`,
+          nextEventText: `Увімкнення о ${targetTime}`,
           secondsLeft: targetSec - nowSec,
         };
       }
     }
 
-    // Power is currently ON -> find next outage today or tomorrow
     for (const [s, e] of todayIntervals) {
       const sSec = timeToMin(s) * 60;
       if (sSec > nowSec) {
         return {
           known: true,
           isOff: false,
-          nextEventText: `Отключение в ${s}`,
+          nextEventText: `Відключення о ${s}`,
           secondsLeft: sSec - nowSec,
         };
       }
     }
 
-    // Check tomorrow's first outage
     const tmrStr = state.schedule?.tomorrow;
     const tmrIntervals = tmrStr ? getIntervalsFor(tmrStr, queue) : null;
     if (tmrIntervals && tmrIntervals.length) {
@@ -405,7 +396,7 @@
       return {
         known: true,
         isOff: false,
-        nextEventText: `Отключение завтра в ${firstStart}`,
+        nextEventText: `Відключення завтра о ${firstStart}`,
         secondsLeft: secLeft,
       };
     }
@@ -413,12 +404,11 @@
     return {
       known: true,
       isOff: false,
-      nextEventText: 'До конца дня по графику со светом',
+      nextEventText: 'До кінця доби за графіком зі світлом',
       secondsLeft: null,
     };
   }
 
-  // Match favorite address words against recent emergency/repair alerts
   function findMatchingAlerts(fav) {
     const alerts = state.schedule?.emergency?.alerts || [];
     if (!fav.address) return [];
@@ -520,7 +510,6 @@
         }));
       }
 
-      // Check live mirror in background for even fresher days (e.g. tomorrow just published)
       await tryMergeLiveMirror();
 
       const now = getKyivNow();
@@ -536,11 +525,11 @@
       }
 
       renderAll();
-      if (manual) showToast('Графики обновлены');
+      if (manual) showToast('Графіки оновлено');
     } catch (err) {
       console.error('Data load error:', err);
-      $('#data-updated').textContent = 'Ошибка загрузки данных';
-      if (manual) showToast('Не удалось обновить данные');
+      $('#data-updated').textContent = 'Помилка завантаження даних';
+      if (manual) showToast('Не вдалося оновити дані');
     }
   }
 
@@ -567,21 +556,21 @@
       banner.classList.add('banner-gav');
       banner.innerHTML = `
         <div>
-          <strong>⚡ ВНИМАНИЕ: В Харькове и области действуют аварийные отключения (ГАВ)!</strong>
-          <div class="muted">Опубликовано ${esc(formatTimestamp(em.latestGav?.datetime))}. Плановые графики ГПВ могут временно не совпадать.</div>
+          <strong>⚡ УВАГА: У Харкові та області діють графіки аварійних відключень (ГАВ)!</strong>
+          <div class="muted">Опубліковано ${esc(formatTimestamp(em.latestGav?.datetime))}. Планові графіки ГПВ можуть тимчасово не збігатися.</div>
         </div>
-        <button class="btn btn-secondary btn-sm" id="banner-goto-alerts">Подробнее →</button>
+        <button class="btn btn-secondary btn-sm" id="banner-goto-alerts">Детальніше →</button>
       `;
     } else {
       banner.classList.add('banner-ok');
       const dayObj = state.schedule?.days?.[state.selectedDay];
-      const gopBadge = dayObj?.gopActive ? ' · Для бизнеса действуют ГОП' : '';
+      const gopBadge = dayObj?.gopActive ? ' · Для бізнесу діють ГОП' : '';
       banner.innerHTML = `
         <div>
-          <strong>✅ Плановый режим (ГПВ)</strong>
-          <span class="muted"> — экстренных аварийных (ГАВ) на сегодня не объявлено${gopBadge}</span>
+          <strong>✅ Плановий режим (ГПВ)</strong>
+          <span class="muted"> — екстрених аварійних (ГАВ) на сьогодні не оголошено${gopBadge}</span>
         </div>
-        <button class="btn btn-ghost btn-sm" id="banner-goto-alerts">История ГАВ и аварий →</button>
+        <button class="btn btn-ghost btn-sm" id="banner-goto-alerts">Історія ГАВ та аварій →</button>
       `;
     }
 
@@ -616,7 +605,7 @@
 
     const cur = state.schedule.days?.[state.selectedDay];
     if (cur) {
-      $('#day-meta').innerHTML = `Источник: <a href="${esc(cur.sourceUrl)}" target="_blank" rel="noopener">${esc(cur.source)}</a> · пост от ${esc(formatTimestamp(cur.updatedAt))}`;
+      $('#day-meta').innerHTML = `Джерело: <a href="${esc(cur.sourceUrl)}" target="_blank" rel="noopener">${esc(cur.source)}</a> · допис від ${esc(formatTimestamp(cur.updatedAt))}`;
     } else {
       $('#day-meta').textContent = '';
     }
@@ -631,13 +620,13 @@
       .map((isOff, idx) => {
         const t1 = minToTime(idx * 30);
         const t2 = minToTime((idx + 1) * 30);
-        const title = `${t1}–${t2}: ${isOff ? 'Отключение' : 'Свет есть'}`;
+        const title = `${t1}–${t2}: ${isOff ? 'Відключення' : 'Світло є'}`;
         return `<div class="slot ${isOff ? 'slot-off' : 'slot-on'}" title="${title}"></div>`;
       })
       .join('');
 
     const marker = showNowMarker
-      ? `<div class="now-marker" style="left:${nowPct}%" title="Сейчас ${now.timeStr.slice(0, 5)}"></div>`
+      ? `<div class="now-marker" style="left:${nowPct}%" title="Зараз ${now.timeStr.slice(0, 5)}"></div>`
       : '';
 
     return `
@@ -654,7 +643,7 @@
     updateFavCountPill();
     const grid = $('#favorites-grid');
     if (!state.schedule) {
-      grid.innerHTML = '<div class="empty-state"><div class="muted">Загрузка графиков...</div></div>';
+      grid.innerHTML = '<div class="empty-state"><div class="muted">Завантаження графіків...</div></div>';
       return;
     }
 
@@ -662,13 +651,13 @@
       grid.innerHTML = `
         <div class="empty-state">
           <div class="empty-state-icon">⭐</div>
-          <h3>Пока ничего не добавлено</h3>
+          <h3>Поки нічого не додано</h3>
           <p class="muted" style="max-width:480px">
-            Просто нажмите на нужную очередь выше (например <strong>+ 2.1</strong>) — график появится мгновенно без ввода адреса! Или добавьте до <strong>5 адресов</strong> с названиями (Дом, Работа, Родители).
+            Просто натисніть на потрібну чергу вище (наприклад, <strong>+ 2.1</strong>) — графік з'явиться миттєво без введення адреси! Або додайте до <strong>5 адрес</strong> із назвами (Дім, Робота, Батьки).
           </p>
           <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:6px">
-            <button class="btn btn-primary" id="empty-add-fav">+ Выбрать очередь / адрес</button>
-            <button class="btn btn-secondary" id="empty-goto-search">🔎 Найти очередь по адресу</button>
+            <button class="btn btn-primary" id="empty-add-fav">+ Обрати чергу / адресу</button>
+            <button class="btn btn-secondary" id="empty-goto-search">🔎 Знайти чергу за адресою</button>
           </div>
         </div>
       `;
@@ -699,10 +688,10 @@
 
         const statusBoxClass = !live.known ? 'is-unknown' : live.isOff ? 'is-off' : 'is-on';
         const statusTitle = !live.known
-          ? '⚪ Нет графика на сегодня'
+          ? '⚪ Немає графіка на сьогодні'
           : live.isOff
-          ? '🔴 Нет света (ГПВ)'
-          : '🟢 Сейчас свет есть';
+          ? '🔴 Немає світла (ГПВ)'
+          : '🟢 Зараз світло є';
 
         const countdownHtml =
           live.secondsLeft !== null
@@ -714,9 +703,9 @@
 
         const chipsHtml =
           intervals === null
-            ? '<span class="muted">Нет данных на выбранный день</span>'
+            ? '<span class="muted">Немає даних на обраний день</span>'
             : intervals.length === 0
-            ? '<span class="interval-chip no-outages">Без отключений весь день</span>'
+            ? '<span class="interval-chip no-outages">Без відключень увесь день</span>'
             : intervals
                 .map(([s, e]) => {
                   const isCur = isViewingToday && live.isOff && live.currentInterval === `${s}–${e}`;
@@ -726,7 +715,7 @@
 
         const alertMatchHtml = matchedAlerts.length
           ? `<div class="fav-alert-match">
-               ⚠️ <strong>Упоминание в новостях:</strong>
+               ⚠️ <strong>Згадка у новинах:</strong>
                <a href="${esc(matchedAlerts[0].url)}" target="_blank" rel="noopener">${esc(matchedAlerts[0].title)}</a>
              </div>`
           : '';
@@ -741,7 +730,7 @@
                   ${fav.address ? `<div class="fav-addr">${esc(fav.address)}</div>` : ''}
                 </div>
               </div>
-              <span class="queue-badge">Очередь ${esc(fav.queue)}</span>
+              <span class="queue-badge">Черга ${esc(fav.queue)}</span>
             </div>
 
             <div class="status-box ${statusBoxClass}">
@@ -754,16 +743,16 @@
             <div class="intervals-row">${chipsHtml}</div>
 
             <div class="fav-stats">
-              <span>Без света: <strong>${formatHoursRu(offMins)}</strong></span>
-              <span>Со светом: <strong>${formatHoursRu(onMins)}</strong></span>
+              <span>Без світла: <strong>${formatHoursUk(offMins)}</strong></span>
+              <span>Зі світлом: <strong>${formatHoursUk(onMins)}</strong></span>
             </div>
 
             ${alertMatchHtml}
 
             <div class="fav-card-actions">
-              <button class="mini-btn" data-action="share" data-id="${esc(fav.id)}">📤 Поделиться</button>
+              <button class="mini-btn" data-action="share" data-id="${esc(fav.id)}">📤 Поділитися</button>
               <div style="display:flex;gap:6px">
-                <button class="mini-btn" data-action="edit" data-id="${esc(fav.id)}">✏️ Изменить</button>
+                <button class="mini-btn" data-action="edit" data-id="${esc(fav.id)}">✏️ Змінити</button>
                 <button class="mini-btn danger" data-action="delete" data-id="${esc(fav.id)}">🗑️</button>
               </div>
             </div>
@@ -798,9 +787,9 @@
       const isFav = favQueues.has(sq);
       const intText =
         intervals === null
-          ? 'Нет данных'
+          ? 'Немає даних'
           : intervals.length === 0
-          ? 'Без отключений'
+          ? 'Без відключень'
           : intervals.map(([s, e]) => `${s}–${e}`).join(', ');
 
       return `
@@ -808,15 +797,15 @@
           <div class="matrix-q-col">
             <span class="queue-badge">${sq}</span>
             <span class="matrix-now-dot ${live.isOff ? 'off' : 'on'}">
-              ${live.known ? (live.isOff ? '● Нет' : '● Есть') : '—'}
+              ${live.known ? (live.isOff ? '● Немає' : '● Є') : '—'}
             </span>
           </div>
           ${renderTimelineHTML(intervals, isViewingToday)}
           <div class="matrix-intervals">
             <div>${esc(intText)}</div>
-            <div style="opacity:0.75">Без света: ${formatHoursRu(offMins)}</div>
+            <div style="opacity:0.75">Без світла: ${formatHoursUk(offMins)}</div>
           </div>
-          <button class="icon-btn" data-quick-fav="${sq}" title="Добавить очередь ${sq} в избранное">
+          <button class="icon-btn" data-quick-fav="${sq}" title="Додати чергу ${sq} в обрані">
             ${isFav ? '⭐' : '☆'}
           </button>
         </div>
@@ -827,10 +816,10 @@
       btn.addEventListener('click', () => {
         const sq = btn.dataset.quickFav;
         if (state.favorites.length >= MAX_FAVORITES) {
-          showToast(`Уже сохранено ${MAX_FAVORITES} из ${MAX_FAVORITES} адресов. Удалите лишний в «Мои адреса».`);
+          showToast(`Уже збережено ${MAX_FAVORITES} із ${MAX_FAVORITES} адрес. Видаліть зайву в «Мої адреси».`);
           return;
         }
-        openFavModal({ name: `Очередь ${sq}`, address: '', queue: sq, emoji: '📍', isNew: true });
+        openFavModal({ name: `Черга ${sq}`, address: '', queue: sq, emoji: '📍', isNew: true });
       });
     });
   }
@@ -843,7 +832,6 @@
       .filter((w) => w.length >= 2)
       .slice(0, 5);
     if (!words.length) return safe;
-    // Build forgiving regex for RU/UK chars
     const pattern = words
       .map((w) =>
         w
@@ -880,9 +868,9 @@
     const results = $('#search-results');
 
     if (!tokens.length) {
-      stats.textContent = `Показано 25 из ${filtered.length} записей. Начните вводить название улицы, города, района или ТРЦ.`;
+      stats.textContent = `Показано 25 із ${filtered.length} записів. Почніть вводити назву вулиці, міста, району або ТРЦ.`;
     } else {
-      stats.textContent = `Найдено совпадений: ${filtered.length}${filtered.length > 60 ? ' (показаны первые 60)' : ''}`;
+      stats.textContent = `Знайдено збігів: ${filtered.length}${filtered.length > 60 ? ' (показано перші 60)' : ''}`;
     }
 
     const slice = filtered.slice(0, tokens.length ? 60 : 25);
@@ -890,12 +878,12 @@
       results.innerHTML = `
         <div class="empty-state">
           <div class="empty-state-icon">🤷</div>
-          <h3>По запросу «${esc(state.searchQuery)}» в PDF-справочниках ничего не найдено</h3>
+          <h3>За запитом «${esc(state.searchQuery)}» у PDF-довідниках нічого не знайдено</h3>
           <p class="muted" style="max-width:500px">
-            Попробуйте ввести только основную часть названия улицы (например <code>Сумск</code>, <code>Науки</code>, <code>Полтав</code>) или проверьте точный дом напрямую на сайте «Харківобленерго».
+            Спробуйте ввести лише основну частину назви вулиці (наприклад, <code>Сумськ</code>, <code>Науки</code>, <code>Полтав</code>) або перевірте точний будинок напряму на сайті «Харківобленерго».
           </p>
           <a href="https://www.oblenergo.kharkiv.ua/uk/gaoinfo" target="_blank" rel="noopener" class="btn btn-primary btn-sm">
-            🌐 Проверить дом на oblenergo.kharkiv.ua
+            🌐 Перевірити будинок на oblenergo.kharkiv.ua
           </a>
         </div>
       `;
@@ -906,15 +894,15 @@
       .map((item, idx) => {
         const isOfficial = item.src === 'official_26_27';
         const tagHtml = isOfficial
-          ? '<span class="source-tag official">Официально 2026–27</span>'
-          : '<span class="source-tag archive">Справка 2024 (уточните .1/.2)</span>';
+          ? '<span class="source-tag official">Офіційно 2026–27</span>'
+          : '<span class="source-tag archive">Довідка 2024 (уточніть .1/.2)</span>';
 
         const qBadge = isOfficial
-          ? `<span class="queue-badge">Подочередь ${esc(item.q)}</span>`
-          : `<span class="queue-badge">Очередь ${esc(item.q)} (${esc(item.q)}.1 / ${esc(item.q)}.2)</span>`;
+          ? `<span class="queue-badge">Підчерга ${esc(item.q)}</span>`
+          : `<span class="queue-badge">Черга ${esc(item.q)} (${esc(item.q)}.1 / ${esc(item.q)}.2)</span>`;
 
         const addButtons = isOfficial
-          ? `<button class="btn btn-primary btn-sm" data-add-idx="${idx}" data-q="${esc(item.queues[0])}">⭐ В избранное (${esc(item.queues[0])})</button>`
+          ? `<button class="btn btn-primary btn-sm" data-add-idx="${idx}" data-q="${esc(item.queues[0])}">⭐ В обрані (${esc(item.queues[0])})</button>`
           : `<div style="display:flex;gap:6px;flex-wrap:wrap">
                <button class="btn btn-secondary btn-sm" data-add-idx="${idx}" data-q="${esc(item.q)}.1">⭐ ${esc(item.q)}.1</button>
                <button class="btn btn-secondary btn-sm" data-add-idx="${idx}" data-q="${esc(item.q)}.2">⭐ ${esc(item.q)}.2</button>
@@ -926,7 +914,7 @@
               <div class="result-meta">
                 ${tagHtml}
                 <strong>${esc(item.s)}</strong>
-                <span class="muted">стр. ${item.p}</span>
+                <span class="muted">стор. ${item.p}</span>
               </div>
               <div class="result-address">${highlightMatch(item.a, state.searchQuery)}</div>
             </div>
@@ -942,7 +930,7 @@
     results.querySelectorAll('[data-add-idx]').forEach((btn) => {
       btn.addEventListener('click', () => {
         if (state.favorites.length >= MAX_FAVORITES) {
-          showToast(`Лимит ${MAX_FAVORITES} избранных адресов достигнут. Удалите один адрес во вкладке «Мои адреса».`);
+          showToast(`Ліміт ${MAX_FAVORITES} обраних адрес досягнуто. Видаліть одну адресу у вкладці «Мої адреси».`);
           return;
         }
         const item = slice[Number(btn.dataset.addIdx)];
@@ -970,31 +958,31 @@
     summary.classList.toggle('active-gav', Boolean(em.gavActive));
     if (em.gavActive) {
       summary.innerHTML = `
-        <h3>🚨 Сейчас действуют Графики аварийных отключений (ГАВ)</h3>
+        <h3>🚨 Зараз діють Графіки аварійних відключень (ГАВ)</h3>
         <p style="margin-top:6px">${esc(em.latestGav?.text || '')}</p>
         <div class="muted" style="margin-top:8px">
-          Объявлено: ${esc(formatTimestamp(em.latestGav?.datetime))} ·
-          <a href="${esc(em.latestGav?.url || 'https://t.me/kharkivenergy')}" target="_blank" rel="noopener">Открыть пост в Telegram ↗</a>
+          Оголошено: ${esc(formatTimestamp(em.latestGav?.datetime))} ·
+          <a href="${esc(em.latestGav?.url || 'https://t.me/kharkivenergy')}" target="_blank" rel="noopener">Відкрити допис у Telegram ↗</a>
         </div>
       `;
     } else {
       const lastGav = (em.alerts || []).find((a) => a.kind === 'gav');
       summary.innerHTML = `
-        <h3>✅ Активных аварийных отключений (ГАВ) на сегодня не зафиксировано</h3>
+        <h3>✅ Активних аварійних відключень (ГАВ) на сьогодні не зафіксовано</h3>
         <p class="muted" style="margin-top:4px">
-          Работают плановые графики погодинних відключень (ГПВ).
-          ${lastGav ? `Последнее объявление ГАВ было ${esc(formatTimestamp(lastGav.datetime))}.` : ''}
+          Працюють планові графіки погодинних відключень (ГПВ).
+          ${lastGav ? `Останнє оголошення ГАВ було ${esc(formatTimestamp(lastGav.datetime))}.` : ''}
         </p>
       `;
     }
 
     const q = normSearch(state.alertQuery);
     const kindLabels = {
-      gav: '🚨 Аварийные (ГАВ)',
-      gav_cancelled: '✅ ГАВ отменены',
-      local_outage: '🛠️ Локальные аварии / обстрелы',
-      schedule_update: '🔄 Обновление графика',
-      info: 'ℹ️ Информация',
+      gav: '🚨 Аварійні (ГАВ)',
+      gav_cancelled: '✅ ГАВ скасовано',
+      local_outage: '🛠️ Локальні аварії / обстріли',
+      schedule_update: '🔄 Оновлення графіка',
+      info: 'ℹ️ Інформація',
     };
 
     const filteredAlerts = (em.alerts || []).filter((a) => {
@@ -1011,19 +999,19 @@
             return `
               <article class="alert-card kind-${esc(a.kind)}">
                 <div class="alert-head">
-                  <strong>${kindLabels[a.kind] || 'ℹ️ Сообщение'}</strong>
+                  <strong>${kindLabels[a.kind] || 'ℹ️ Повідомлення'}</strong>
                   <span>${esc(formatTimestamp(a.datetime))}</span>
                 </div>
                 ${locHtml}
                 <div class="alert-body">${esc(a.text)}</div>
                 <div>
-                  <a href="${esc(a.url)}" target="_blank" rel="noopener" style="font-size:0.82rem">Открыть в ${esc(a.source)} ↗</a>
+                  <a href="${esc(a.url)}" target="_blank" rel="noopener" style="font-size:0.82rem">Відкрити в ${esc(a.source)} ↗</a>
                 </div>
               </article>
             `;
           })
           .join('')
-      : '<div class="muted">Подходящих оповещений не найдено.</div>';
+      : '<div class="muted">Відповідних сповіщень не знайдено.</div>';
 
     const filteredNews = (em.siteNews || []).filter((n) => {
       if (!q) return true;
@@ -1044,13 +1032,13 @@
             `;
           })
           .join('')
-      : '<div class="muted">Нет новостей по фильтру.</div>';
+      : '<div class="muted">Немає новин за фільтром.</div>';
   }
 
   function renderAll() {
     $('#data-updated').textContent = state.schedule?.generatedAt
-      ? `Обновлено: ${formatTimestamp(state.schedule.generatedAt)}`
-      : 'Нет данных';
+      ? `Оновлено: ${formatTimestamp(state.schedule.generatedAt)}`
+      : 'Немає даних';
     renderGlobalBanner();
     renderDayBar();
     renderFavorites();
@@ -1062,11 +1050,10 @@
   // ---------- Live 1-Second Clock & Countdown Ticker ----------
   function tickClock() {
     const now = getKyivNow();
-    $('#live-clock').textContent = `${now.timeStr} (Киев)`;
+    $('#live-clock').textContent = `${now.timeStr} (Київ)`;
 
     if (!state.schedule) return;
 
-    // Update countdown elements smoothly without full DOM rebuild every second
     $$('[data-countdown-queue]').forEach((el) => {
       const sq = el.dataset.countdownQueue;
       const live = computeLiveStatus(sq);
@@ -1075,7 +1062,6 @@
       }
     });
 
-    // Trigger 15-minute warning browser notification if enabled
     if (state.notifyEnabled && 'Notification' in window && Notification.permission === 'granted') {
       for (const fav of state.favorites) {
         const live = computeLiveStatus(fav.queue);
@@ -1083,8 +1069,8 @@
           const key = `${now.dateStr}-${fav.id}-${live.nextEventText}`;
           if (!state.notifiedKeys.has(key)) {
             state.notifiedKeys.add(key);
-            new Notification(`${fav.emoji} ${fav.name} (очередь ${fav.queue})`, {
-              body: `Через ~15 мин: ${live.nextEventText}`,
+            new Notification(`${fav.emoji} ${fav.name} (черга ${fav.queue})`, {
+              body: `Через ~15 хв: ${live.nextEventText}`,
               icon: './assets/icon-192.png',
             });
           }
@@ -1092,7 +1078,6 @@
       }
     }
 
-    // Re-render full cards every minute boundary so status/now-needle stay exact
     if (now.second === 0) {
       renderFavorites();
       renderMatrix();
@@ -1122,11 +1107,11 @@
   function openFavModal(item = null) {
     const isEdit = Boolean(item && item.id && !item.isNew);
     if (!isEdit && state.favorites.length >= MAX_FAVORITES) {
-      showToast(`Можно сохранить максимум ${MAX_FAVORITES} избранных адресов.`);
+      showToast(`Можна зберегти максимум ${MAX_FAVORITES} обраних адрес.`);
       return;
     }
 
-    $('#fav-modal-title').textContent = isEdit ? 'Редактировать' : 'Добавить очередь или адрес';
+    $('#fav-modal-title').textContent = isEdit ? 'Редагувати' : 'Додати чергу або адресу';
     $('#fav-edit-id').value = isEdit ? item.id : '';
     $('#fav-name').value = item?.name || '';
     $('#fav-address').value = item?.address || '';
@@ -1145,7 +1130,7 @@
     saveFavorites();
     renderFavorites();
     renderMatrix();
-    showToast('Адрес удалён из избранного');
+    showToast('Видалено з обраних');
   }
 
   // ---------- Sharing & Syncing ----------
@@ -1155,38 +1140,38 @@
         await navigator.share({ title, text, url });
         return;
       } catch {
-        // user cancelled or unsupported -> fallback to clipboard
+        // user cancelled or unsupported
       }
     }
     try {
       await navigator.clipboard.writeText(url ? `${text}\n${url}` : text);
-      showToast('Скопировано в буфер обмена!');
+      showToast('Скопійовано в буфер обміну!');
     } catch {
-      prompt('Скопируйте ссылку:', url || text);
+      prompt('Скопіюйте посилання:', url || text);
     }
   }
 
   function shareSingleFavorite(fav) {
     const intervals = getIntervalsFor(state.selectedDay, fav.queue) || [];
     const dayTitle = formatDateHuman(state.selectedDay, getKyivNow().dateStr);
-    const listStr = intervals.length ? intervals.map(([s, e]) => `• ${s}–${e}`).join('\n') : '• Без отключений';
+    const listStr = intervals.length ? intervals.map(([s, e]) => `• ${s}–${e}`).join('\n') : '• Без відключень';
     const base = window.location.origin + window.location.pathname;
     const url = `${base}?q=${encodeURIComponent(fav.queue)}&name=${encodeURIComponent(fav.name)}${fav.address ? `&addr=${encodeURIComponent(fav.address)}` : ''}`;
-    const text = `⚡ График света (${dayTitle})\n${fav.emoji} ${fav.name}${fav.address ? ` — ${fav.address}` : ''}\nОчередь ${fav.queue}:\n${listStr}`;
+    const text = `⚡ Графік світла (${dayTitle})\n${fav.emoji} ${fav.name}${fav.address ? ` — ${fav.address}` : ''}\nЧерга ${fav.queue}:\n${listStr}`;
     copyOrShare(`Світло Харків — ${fav.name}`, text, url);
   }
 
   function shareAllFavoritesUrl() {
     const base = window.location.origin + window.location.pathname;
     if (!state.favorites.length) {
-      copyOrShare('Світло Харків', 'Графики отключений света в Харькове и области:', base);
+      copyOrShare('Світло Харків', 'Графіки відключень світла у Харкові та області:', base);
       return;
     }
     const compact = state.favorites.map((f) => ({ e: f.emoji, n: f.name, a: f.address, q: f.queue }));
     const syncUrl = `${base}#fav=${encodeShareData(compact)}`;
     copyOrShare(
-      'Світло Харків — Мои избранные адреса',
-      `Мои сохранённые адреса (${compact.length}) в «Світло Харків» — открой ссылку на телефоне или ПК:`,
+      'Світло Харків — Мої обрані адреси',
+      `Мої збережені адреси (${compact.length}) у «Світло Харків» — відкрий посилання на телефоні чи ПК:`,
       syncUrl
     );
   }
@@ -1216,14 +1201,14 @@
 
   async function toggleNotifications() {
     if (!('Notification' in window)) {
-      showToast('Браузер не поддерживает уведомления');
+      showToast('Браузер не підтримує сповіщення');
       return;
     }
     if (state.notifyEnabled) {
       state.notifyEnabled = false;
       localStorage.setItem(STORAGE_NOTIFY, '0');
       $('#btn-notify').classList.remove('active-toggle');
-      showToast('Уведомления отключены');
+      showToast('Сповіщення вимкнено');
       return;
     }
     const perm = await Notification.requestPermission();
@@ -1231,9 +1216,9 @@
       state.notifyEnabled = true;
       localStorage.setItem(STORAGE_NOTIFY, '1');
       $('#btn-notify').classList.add('active-toggle');
-      showToast('Уведомления включены (за 15 мин до переключения)');
+      showToast('Сповіщення увімкнено (за 15 хв до перемикання)');
     } else {
-      showToast('Разрешение на уведомления не выдано');
+      showToast('Дозвіл на сповіщення не надано');
     }
   }
 
@@ -1286,20 +1271,20 @@
       const emoji = $('#emoji-picker .emoji-opt.active')?.dataset.emoji || '⚡';
       const queue = $('#fav-queue').value;
       if (!SUBQUEUES.includes(queue)) return;
-      const name = $('#fav-name').value.trim() || `Очередь ${queue}`;
+      const name = $('#fav-name').value.trim() || `Черга ${queue}`;
       const address = $('#fav-address').value.trim();
 
       if (editId) {
         const idx = state.favorites.findIndex((f) => f.id === editId);
         if (idx !== -1) state.favorites[idx] = { ...state.favorites[idx], emoji, name, address, queue };
-        showToast('Адрес обновлён');
+        showToast('Оновлено');
       } else {
         if (state.favorites.length >= MAX_FAVORITES) {
-          showToast(`Лимит ${MAX_FAVORITES} адресов достигнут`);
+          showToast(`Ліміт ${MAX_FAVORITES} адрес досягнуто`);
           return;
         }
         state.favorites.push({ id: `fav-${Date.now()}`, emoji, name, address, queue });
-        showToast(`Добавлено: ${name} (${queue})`);
+        showToast(`Додано: ${name} (${queue})`);
       }
       saveFavorites();
       closeFavModal();
@@ -1350,7 +1335,6 @@
 
     tickClock();
     setInterval(tickClock, 1000);
-    // Auto-refresh JSON data every 10 minutes while page stays open
     setInterval(() => loadAllData(false), 10 * 60 * 1000);
   }
 
