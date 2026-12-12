@@ -1,9 +1,9 @@
-﻿# Світло Харків — Windows System Tray Widget (zero dependencies, no console window)
+﻿# Світло Харків — Windows System Tray Widget (HiDPI / Retina crisp, zero dependencies)
 # Features:
-#  - Silent hidden launch via start_tray.vbs / launch_hidden.vbs (no black console window)
-#  - Rock-solid hover card (no flicker, stays open while mouse rests on tray icon OR card)
-#  - Rounded Windows 11 Fluent-style dark card (400x170) with 24h red/green bar & enlarged NOW slot
-#  - Golden BELL icon 30 min before power OFF or ON (with red/green dot) until hovered (UPS-friendly)
+#  - Per-Monitor DPI Aware v2 + 4x supersampled tray icon (zero blur on 125%/150%/200% displays!)
+#  - Native Windows 11 hardware-antialiased rounded corners & drop shadow
+#  - Rock-solid hover card (no flicker, stays open while cursor rests on tray icon or card)
+#  - Golden BELL warning icon 30 min before power OFF or ON (with red/green dot) until hovered
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -13,44 +13,92 @@ $createdNew = $false
 $mutex = New-Object System.Threading.Mutex($true, 'Global\SvitloKharkivTraySingleInstance', [ref]$createdNew)
 if (-not $createdNew) { exit 0 }
 
-# Borderless rounded popup that opens WITHOUT stealing focus + native Win11 rounded corners/shadow
-$popupTypeCode = @"
+# Native HiDPI awareness + borderless focus-free Win11 Fluent popup + Icon handle cleanup
+$nativeCode = @"
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-public class HoverPopupForm : Form {
-    [DllImport("dwmapi.dll", PreserveSig = true)]
-    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+public static class WinNative {
+    [DllImport("user32.dll")]
+    private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
 
+    [DllImport("user32.dll")]
+    private static extern bool SetProcessDPIAware();
+
+    [DllImport("user32.dll")]
+    public static extern bool DestroyIcon(IntPtr hIcon);
+
+    [DllImport("user32.dll")]
+    public static extern int GetSystemMetrics(int nIndex);
+
+    [DllImport("dwmapi.dll", PreserveSig = true)]
+    public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    public static void EnableCrispDpi() {
+        try {
+            // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+            if (!SetProcessDpiAwarenessContext(new IntPtr(-4))) {
+                SetProcessDPIAware();
+            }
+        } catch {
+            try { SetProcessDPIAware(); } catch {}
+        }
+    }
+
+    public static int GetTrayIconPixelSize() {
+        // SM_CXSMICON = 49 (returns physical small icon size for current DPI, e.g. 20, 24, 32)
+        int sz = GetSystemMetrics(49);
+        return sz >= 16 ? sz : 32;
+    }
+
+    public static bool IsWin11OrNewer() {
+        return Environment.OSVersion.Version.Build >= 22000;
+    }
+}
+
+public class HoverPopupForm : Form {
     public HoverPopupForm() {
         this.FormBorderStyle = FormBorderStyle.None;
         this.ShowInTaskbar = false;
         this.TopMost = true;
         this.StartPosition = FormStartPosition.Manual;
         this.DoubleBuffered = true;
-        this.SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        this.SetStyle(
+            ControlStyles.AllPaintingInWmPaint |
+            ControlStyles.UserPaint |
+            ControlStyles.OptimizedDoubleBuffer |
+            ControlStyles.ResizeRedraw,
+            true
+        );
         this.BackColor = Color.FromArgb(15, 23, 42);
     }
 
-    public void ApplyRoundedRegion(int radius) {
-        // Try native Windows 11 rounded corners + drop shadow first
+    public void ApplyModernCorners(int radiusPx) {
+        bool dwmOk = false;
         try {
-            int pref = 2; // DWMWCP_ROUND
-            DwmSetWindowAttribute(this.Handle, 33, ref pref, sizeof(int));
+            int pref = 2; // DWMWCP_ROUND (hardware anti-aliased rounded corners + Win11 shadow)
+            int hr = WinNative.DwmSetWindowAttribute(this.Handle, 33, ref pref, sizeof(int));
+            int dark = 1; // DWMWA_USE_IMMERSIVE_DARK_MODE
+            WinNative.DwmSetWindowAttribute(this.Handle, 20, ref dark, sizeof(int));
+            if (hr == 0 && WinNative.IsWin11OrNewer()) {
+                dwmOk = true;
+            }
         } catch {}
 
-        // Also set crisp rounded GraphicsPath region for Windows 10 compatibility
-        GraphicsPath path = new GraphicsPath();
-        int d = radius * 2;
-        path.AddArc(0, 0, d, d, 180, 90);
-        path.AddArc(this.Width - d, 0, d, d, 270, 90);
-        path.AddArc(this.Width - d, this.Height - d, d, d, 0, 90);
-        path.AddArc(0, this.Height - d, d, d, 90, 90);
-        path.CloseFigure();
-        this.Region = new Region(path);
+        // Only clip Region on Windows 10 (on Win11 DWM gives smooth hardware AA corners!)
+        if (!dwmOk) {
+            GraphicsPath path = new GraphicsPath();
+            int d = radiusPx * 2;
+            path.AddArc(0, 0, d, d, 180, 90);
+            path.AddArc(this.Width - d, 0, d, d, 270, 90);
+            path.AddArc(this.Width - d, this.Height - d, d, d, 0, 90);
+            path.AddArc(0, this.Height - d, d, d, 90, 90);
+            path.CloseFigure();
+            this.Region = new Region(path);
+        }
     }
 
     protected override bool ShowWithoutActivation {
@@ -67,7 +115,17 @@ public class HoverPopupForm : Form {
     }
 }
 "@
-Add-Type -TypeDefinition $popupTypeCode -ReferencedAssemblies System.Windows.Forms, System.Drawing
+Add-Type -TypeDefinition $nativeCode -ReferencedAssemblies System.Windows.Forms, System.Drawing
+
+# Enable Per-Monitor DPI v2 BEFORE creating any UI controls or measuring DPI!
+[WinNative]::EnableCrispDpi()
+[System.Windows.Forms.Application]::EnableVisualStyles()
+
+# Measure physical display DPI scale (1.0, 1.25, 1.5, 1.75, 2.0, etc.)
+$tmpBmp = New-Object System.Drawing.Bitmap 1, 1
+$tmpG = [System.Drawing.Graphics]::FromImage($tmpBmp)
+$script:DpiScale = [Math]::Max(1.0, [double]$tmpG.DpiX / 96.0)
+$tmpG.Dispose(); $tmpBmp.Dispose()
 
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
@@ -104,6 +162,7 @@ $script:CurrentState = $null
 $script:TrayAnchorPt = [System.Drawing.Point]::Empty
 $script:LeaveSince = [DateTime]::MaxValue
 $script:PinnedUntil = [DateTime]::MinValue
+$script:LastIconHandle = [IntPtr]::Zero
 
 function Get-KyivNow {
     try {
@@ -171,7 +230,7 @@ function Fetch-Schedule {
     try {
         $wc = New-Object System.Net.WebClient
         $wc.Encoding = [System.Text.Encoding]::UTF8
-        $wc.Headers.Add('User-Agent', 'SvitloKharkivTray/2.1')
+        $wc.Headers.Add('User-Agent', 'SvitloKharkivTray/3.0')
         $raw = $wc.DownloadString("$RemoteJson?t=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())")
         $script:Schedule = $raw | ConvertFrom-Json
         return $true
@@ -186,63 +245,104 @@ function Fetch-Schedule {
     }
 }
 
-# Normal circular status icon with queue label
-function New-StatusIcon([System.Drawing.Color]$bgColor, [string]$label) {
-    $bmp = New-Object System.Drawing.Bitmap 32, 32
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-    $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+# Downscale a 128x128 supersampled bitmap cleanly to the physical system tray icon size
+function Convert-HiResBitmapToTrayIcon([System.Drawing.Bitmap]$hiBmp) {
+    $targetSz = [WinNative]::GetTrayIconPixelSize()
+    $outBmp = New-Object System.Drawing.Bitmap $targetSz, $targetSz, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $g = [System.Drawing.Graphics]::FromImage($outBmp)
+    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+    $g.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighQuality
     $g.Clear([System.Drawing.Color]::Transparent)
+    $g.DrawImage($hiBmp, 0, 0, $targetSz, $targetSz)
+    $g.Dispose()
 
-    $brush = New-Object System.Drawing.SolidBrush $bgColor
-    $g.FillEllipse($brush, 1, 1, 30, 30)
-
-    $font = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
-    $sf = New-Object System.Drawing.StringFormat
-    $sf.Alignment = [System.Drawing.StringAlignment]::Center
-    $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
-    $g.DrawString($label, $font, [System.Drawing.Brushes]::White, (New-Object System.Drawing.RectangleF(0, 1, 32, 31)), $sf)
-
-    $g.Dispose(); $brush.Dispose(); $font.Dispose()
-    $hIcon = $bmp.GetHicon()
+    $hIcon = $outBmp.GetHicon()
     $icon = [System.Drawing.Icon]::FromHandle($hIcon)
-    $bmp.Dispose()
+    $outBmp.Dispose()
+
+    # Release previous GDI icon handle to prevent handle leaks
+    if ($script:LastIconHandle -ne [IntPtr]::Zero) {
+        [WinNative]::DestroyIcon($script:LastIconHandle) | Out-Null
+    }
+    $script:LastIconHandle = $hIcon
     return $icon
 }
 
-# Golden BELL warning icon (30 min before switch) with red/green action dot
-function New-BellWarningIcon([bool]$upcomingPowerOn) {
-    $bmp = New-Object System.Drawing.Bitmap 32, 32
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
+# Crisp 4x-supersampled circular status icon with subtle gradient & queue number
+function New-StatusIcon([System.Drawing.Color]$topColor, [System.Drawing.Color]$botColor, [string]$label) {
+    $hi = New-Object System.Drawing.Bitmap 128, 128, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $g = [System.Drawing.Graphics]::FromImage($hi)
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+    $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAlias
     $g.Clear([System.Drawing.Color]::Transparent)
 
-    $bgBrush = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(245, 15, 23, 42))
-    $g.FillEllipse($bgBrush, 1, 1, 30, 30)
-    $ringPen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(250, 204, 21)), 2
-    $g.DrawEllipse($ringPen, 2, 2, 28, 28)
+    $rect = New-Object System.Drawing.Rectangle(4, 4, 120, 120)
+    $grad = New-Object System.Drawing.Drawing2D.LinearGradientBrush($rect, $topColor, $botColor, 90.0)
+    $g.FillEllipse($grad, $rect)
 
-    $bellBrush = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(250, 204, 21))
-    $g.FillEllipse($bellBrush, 14, 5, 4, 4)
-    $g.FillPie($bellBrush, 9, 8, 14, 14, 180, 180)
-    $pts = @(
-        (New-Object System.Drawing.PointF(9, 15)),
-        (New-Object System.Drawing.PointF(23, 15)),
-        (New-Object System.Drawing.PointF(25, 22)),
-        (New-Object System.Drawing.PointF(7, 22))
+    $rimPen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(75, 255, 255, 255)), 4
+    $g.DrawEllipse($rimPen, 6, 6, 116, 116)
+
+    $font = New-Object System.Drawing.Font('Segoe UI', 48, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
+    $sf = New-Object System.Drawing.StringFormat
+    $sf.Alignment = [System.Drawing.StringAlignment]::Center
+    $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
+
+    # Subtle text drop shadow for legibility
+    $shBrush = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(90, 0, 0, 0))
+    $g.DrawString($label, $font, $shBrush, (New-Object System.Drawing.RectangleF(0, 8, 128, 124)), $sf)
+    $g.DrawString($label, $font, [System.Drawing.Brushes]::White, (New-Object System.Drawing.RectangleF(0, 4, 128, 124)), $sf)
+
+    $g.Dispose(); $grad.Dispose(); $rimPen.Dispose(); $font.Dispose(); $shBrush.Dispose()
+    $icon = Convert-HiResBitmapToTrayIcon $hi
+    $hi.Dispose()
+    return $icon
+}
+
+# Crisp 4x-supersampled golden BELL warning icon (30 min before switch)
+function New-BellWarningIcon([bool]$upcomingPowerOn) {
+    $hi = New-Object System.Drawing.Bitmap 128, 128, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $g = [System.Drawing.Graphics]::FromImage($hi)
+    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+    $g.Clear([System.Drawing.Color]::Transparent)
+
+    # Dark slate circle + golden ring
+    $bgBrush = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(250, 15, 23, 42))
+    $g.FillEllipse($bgBrush, 4, 4, 120, 120)
+    $ringPen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(250, 204, 21)), 7
+    $g.DrawEllipse($ringPen, 8, 8, 112, 112)
+
+    # Smooth golden bell shape
+    $bellGrad = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+        (New-Object System.Drawing.Rectangle(24, 20, 80, 88)),
+        [System.Drawing.Color]::FromArgb(254, 240, 138),
+        [System.Drawing.Color]::FromArgb(245, 158, 11),
+        90.0
     )
-    $g.FillPolygon($bellBrush, $pts)
-    $g.FillEllipse($bellBrush, 13, 23, 6, 4)
+    $g.FillEllipse($bellGrad, 56, 20, 16, 16)
+    $g.FillPie($bellGrad, 36, 30, 56, 56, 180, 180)
+    $pts = @(
+        (New-Object System.Drawing.PointF(36, 58)),
+        (New-Object System.Drawing.PointF(92, 58)),
+        (New-Object System.Drawing.PointF(100, 88)),
+        (New-Object System.Drawing.PointF(28, 88))
+    )
+    $g.FillPolygon($bellGrad, $pts)
+    $g.FillEllipse($bellGrad, 52, 92, 24, 16)
 
+    # Corner indicator dot (green = power coming ON soon for UPS check, red = power going OFF soon)
     $dotColor = if ($upcomingPowerOn) { [System.Drawing.Color]::FromArgb(16, 185, 129) } else { [System.Drawing.Color]::FromArgb(239, 68, 68) }
     $dotBrush = New-Object System.Drawing.SolidBrush $dotColor
-    $g.FillEllipse([System.Drawing.Brushes]::White, 20, 2, 11, 11)
-    $g.FillEllipse($dotBrush, 21, 3, 9, 9)
+    $g.FillEllipse([System.Drawing.Brushes]::White, 80, 8, 42, 42)
+    $g.FillEllipse($dotBrush, 86, 14, 30, 30)
 
-    $g.Dispose(); $bgBrush.Dispose(); $ringPen.Dispose(); $bellBrush.Dispose(); $dotBrush.Dispose()
-    $hIcon = $bmp.GetHicon()
-    $icon = [System.Drawing.Icon]::FromHandle($hIcon)
-    $bmp.Dispose()
+    $g.Dispose(); $bgBrush.Dispose(); $ringPen.Dispose(); $bellGrad.Dispose(); $dotBrush.Dispose()
+    $icon = Convert-HiResBitmapToTrayIcon $hi
+    $hi.Dispose()
     return $icon
 }
 
@@ -329,38 +429,46 @@ function Get-LiveState {
 }
 
 # =============================================================
-# Sleek Rounded Graphic Hover Card (410x164 — slim & modern!)
+# Crisp HiDPI Hover Popup Card (logical 396x156 scaled by DPI!)
 # =============================================================
+$LogicalW = 396
+$LogicalH = 156
 $popupForm = New-Object HoverPopupForm
-$popupForm.Size = New-Object System.Drawing.Size(412, 166)
+$popupForm.Size = New-Object System.Drawing.Size(
+    [int][Math]::Round($LogicalW * $script:DpiScale),
+    [int][Math]::Round($LogicalH * $script:DpiScale)
+)
 
 $popupForm.Add_Shown({
-    $popupForm.ApplyRoundedRegion(14)
+    $popupForm.ApplyModernCorners([int][Math]::Round(12 * $script:DpiScale))
 })
 
 $popupForm.Add_Paint({
     param($sender, $e)
     $g = $e.Graphics
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+    $g.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighQuality
     $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::ClearTypeGridFit
+    $g.ScaleTransform([float]$script:DpiScale, [float]$script:DpiScale)
 
-    $w = $sender.Width
-    $h = $sender.Height
+    $w = [float]$LogicalW
+    $h = [float]$LogicalH
     $st = $script:CurrentState
     $q = $script:Config.queue
     $off = [int]$script:Config.offsetMin
 
-    # Smooth dark gradient backdrop
-    $rectAll = New-Object System.Drawing.Rectangle(0, 0, $w, $h)
+    # Smooth Fluent dark slate gradient
+    $rectAll = New-Object System.Drawing.RectangleF(0, 0, $w, $h)
     $bgGrad = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
         $rectAll,
-        [System.Drawing.Color]::FromArgb(14, 21, 38),
-        [System.Drawing.Color]::FromArgb(22, 32, 54),
-        45.0
+        [System.Drawing.Color]::FromArgb(15, 23, 42),
+        [System.Drawing.Color]::FromArgb(24, 34, 56),
+        135.0
     )
     $g.FillRectangle($bgGrad, $rectAll)
 
-    # Rounded outer glow border
+    # Top accent hairline (sleek subtle indicator strip)
     $accentColor = if ($st -and $st.gav) {
         [System.Drawing.Color]::FromArgb(249, 115, 22)
     } elseif ($st -and $st.known -and $st.minsLeft -ge 0 -and $st.minsLeft -le $WarnLeadMin) {
@@ -370,34 +478,42 @@ $popupForm.Add_Paint({
     } else {
         [System.Drawing.Color]::FromArgb(16, 185, 129)
     }
-    $outerPath = New-RoundedRectPath 1 1 ($w - 2.5) ($h - 2.5) 14
-    $borderPen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(170, $accentColor.R, $accentColor.G, $accentColor.B)), 1.8
+    $accentBrush = New-Object System.Drawing.SolidBrush $accentColor
+    $g.FillRectangle($accentBrush, 0, 0, $w, 3)
+
+    # Subtle 1px inner border
+    $outerPath = New-RoundedRectPath 0.5 0.5 ($w - 1) ($h - 1) 11
+    $borderPen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(65, 148, 163, 184)), 1
     $g.DrawPath($borderPen, $outerPath)
 
-    $fBadge  = New-Object System.Drawing.Font('Segoe UI', 8.5, [System.Drawing.FontStyle]::Bold)
-    $fStatus = New-Object System.Drawing.Font('Segoe UI', 9.5, [System.Drawing.FontStyle]::Bold)
-    $fSmall  = New-Object System.Drawing.Font('Segoe UI', 8)
-    $fTick   = New-Object System.Drawing.Font('Segoe UI', 7.2)
-    $fNowTag = New-Object System.Drawing.Font('Segoe UI', 7.2, [System.Drawing.FontStyle]::Bold)
+    # Fonts in Pixel units (so ScaleTransform renders them razor-sharp at native physical DPI!)
+    $fBadge  = New-Object System.Drawing.Font('Segoe UI', 11.5, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
+    $fStatus = New-Object System.Drawing.Font('Segoe UI', 12.5, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
+    $fSmall  = New-Object System.Drawing.Font('Segoe UI', 11, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel)
+    $fTick   = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel)
+    $fNowTag = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
 
     $cText   = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(241, 245, 249))
     $cMuted  = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(148, 163, 184))
     $cAmber  = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(250, 204, 21))
-    $cGreen  = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(16, 185, 129))
-    $cRed    = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(239, 68, 68))
+    $cGreen  = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(52, 211, 153))
+    $cGreenBar = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(16, 185, 129))
+    $cRed    = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(248, 113, 113))
+    $cRedBar = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(239, 68, 68))
     $cDark   = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(15, 23, 42))
 
-    # Row 1: Queue pill + Status text + Live time on right
-    $offLabel = if ($off -ne 0) { if ($off -gt 0) { "+$off" } else { "$off" } } else { '' }
-    $pillText = if ($offLabel) { "$q ($offLabel)" } else { "Черга $q" }
-    $pillW = [Math]::Max(68, ($g.MeasureString($pillText, $fBadge).Width + 16))
-    $pillPath = New-RoundedRectPath 14 11 $pillW 22 11
-    $pillBg = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(42, 245, 158, 11))
-    $g.FillPath($pillBg, $pillPath)
     $sfCenter = New-Object System.Drawing.StringFormat
     $sfCenter.Alignment = [System.Drawing.StringAlignment]::Center
     $sfCenter.LineAlignment = [System.Drawing.StringAlignment]::Center
-    $g.DrawString($pillText, $fBadge, $cAmber, (New-Object System.Drawing.RectangleF(14, 11, $pillW, 22)), $sfCenter)
+
+    # Row 1: Queue pill + Crisp status text
+    $offLabel = if ($off -ne 0) { if ($off -gt 0) { "+$off" } else { "$off" } } else { '' }
+    $pillText = if ($offLabel) { "$q ($offLabel)" } else { "Черга $q" }
+    $pillW = [float][Math]::Max(68, ($g.MeasureString($pillText, $fBadge).Width + 16))
+    $pillPath = New-RoundedRectPath 14 13 $pillW 22 11
+    $pillBg = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(45, 245, 158, 11))
+    $g.FillPath($pillBg, $pillPath)
+    $g.DrawString($pillText, $fBadge, $cAmber, (New-Object System.Drawing.RectangleF(14, 13, $pillW, 22)), $sfCenter)
 
     $leftTxt = ''
     if ($st -and $st.minsLeft -ge 0) {
@@ -408,60 +524,59 @@ $popupForm.Add_Paint({
     $statusBrush = if ($st -and $st.isOff) { $cRed } else { $cGreen }
     $statusLine = if ($st) { "$($st.text)$leftTxt" } else { 'Завантаження...' }
     if ($st -and $st.gav) { $statusLine = "ГАВ! $statusLine" }
-    $g.DrawString($statusLine, $fStatus, $statusBrush, (14 + $pillW + 8), 13)
+    $g.DrawString($statusLine, $fStatus, $statusBrush, (14 + $pillW + 9), 16)
 
-    # Row 1.5 (optional 30-min UPS hint)
+    # Optional 30-min UPS warning line
     $nowDt = if ($st -and $st.now) { $st.now } else { Get-KyivNow }
     $timeNowStr = $nowDt.ToString('HH:mm')
     $inWarn = ($st -and $st.known -and $st.minsLeft -ge 0 -and $st.minsLeft -le $WarnLeadMin)
     if ($inWarn) {
-        $upsMsg = if ($st.isOff) { '🔔 Скоро увімкнення — час перевіряти мережу / ДБЖ!' } else { '🔔 Скоро відключення — підготуйте ДБЖ!' }
-        $g.DrawString($upsMsg, $fSmall, $cAmber, 14, 37)
+        $upsMsg = if ($st.isOff) { 'Скоро увімкнення — час перевіряти мережу / ДБЖ!' } else { 'Скоро відключення — підготуйте ДБЖ!' }
+        $g.DrawString($upsMsg, $fSmall, $cAmber, 14, 39)
     }
 
-    # Row 2: 24h Rounded Bar (48 slots) with ENLARGED current-time slot
-    $barX = 14
-    $barY = if ($inWarn) { 74 } else { 66 }
-    $barW = $w - 28
-    $barH = 26
+    # Row 2: Razor-sharp 24h Rounded Bar (48 slots) with enlarged NOW slot
+    $barX = 14.0
+    $barY = if ($inWarn) { 73.0 } else { 64.0 }
+    $barW = $w - 28.0
+    $barH = 24.0
     $slots = if ($st) { Build-48Slots $st.intervals } else { New-Object bool[] 48 }
     $nowMin = $nowDt.Hour * 60 + $nowDt.Minute
     $curSlotIdx = [Math]::Min(47, [Math]::Floor($nowMin / 30))
     $stepW = $barW / 48.0
 
-    # Soft dark track behind bar
     $trackPath = New-RoundedRectPath ($barX - 2) ($barY - 2) ($barW + 4) ($barH + 4) 6
-    $trackBg = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(90, 2, 6, 23))
+    $trackBg = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(110, 2, 6, 23))
     $g.FillPath($trackBg, $trackPath)
 
     for ($i = 0; $i -lt 48; $i++) {
         if ($i -eq $curSlotIdx) { continue }
-        $sx = [float]($barX + $i * $stepW + 0.6)
-        $sw = [float]([Math]::Max(2.0, $stepW - 1.4))
-        $sp = New-RoundedRectPath $sx $barY $sw $barH 2.5
-        $b = if ($slots[$i]) { $cRed } else { $cGreen }
+        $sx = [float]($barX + $i * $stepW + 0.7)
+        $sw = [float]([Math]::Max(2.2, $stepW - 1.5))
+        $sp = New-RoundedRectPath $sx $barY $sw $barH 2.2
+        $b = if ($slots[$i]) { $cRedBar } else { $cGreenBar }
         $g.FillPath($b, $sp)
         $sp.Dispose()
     }
 
-    # Enlarged current-time slot (taller, wider, rounded + gold border + exact white needle)
-    $cx = [float]($barX + $curSlotIdx * $stepW - 2.0)
-    $cw = [float]($stepW + 4.0)
-    $cy = [float]($barY - 5)
-    $ch = [float]($barH + 10)
-    $curPath = New-RoundedRectPath $cx $cy $cw $ch 3.5
-    $cb = if ($slots[$curSlotIdx]) { $cRed } else { $cGreen }
+    # Enlarged current 30-min slot (raised & wider + crisp gold frame + exact white needle)
+    $cx = [float]($barX + $curSlotIdx * $stepW - 1.8)
+    $cw = [float]($stepW + 3.6)
+    $cy = [float]($barY - 4.5)
+    $ch = [float]($barH + 9.0)
+    $curPath = New-RoundedRectPath $cx $cy $cw $ch 3.2
+    $cb = if ($slots[$curSlotIdx]) { $cRedBar } else { $cGreenBar }
     $g.FillPath($cb, $curPath)
-    $curPen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(253, 224, 71)), 1.8
+    $curPen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(253, 224, 71)), 1.6
     $g.DrawPath($curPen, $curPath)
 
     $exactX = [float]($barX + ($nowMin / 1440.0) * $barW)
-    $needlePen = New-Object System.Drawing.Pen ([System.Drawing.Color]::White), 1.8
+    $needlePen = New-Object System.Drawing.Pen ([System.Drawing.Color]::White), 1.6
     $g.DrawLine($needlePen, $exactX, $cy - 2, $exactX, $cy + $ch + 2)
 
-    # Rounded time pill right above current slot
-    $tagW = 38
-    $tagX = [Math]::Max($barX, [Math]::Min($barX + $barW - $tagW, $exactX - ($tagW / 2)))
+    # Time pill above current slot
+    $tagW = 38.0
+    $tagX = [float][Math]::Max($barX, [Math]::Min($barX + $barW - $tagW, $exactX - ($tagW / 2)))
     $tagPath = New-RoundedRectPath $tagX ($cy - 17) $tagW 14 5
     $g.FillPath($cAmber, $tagPath)
     $g.DrawString($timeNowStr, $fNowTag, $cDark, (New-Object System.Drawing.RectangleF($tagX, $cy - 17, $tagW, 14)), $sfCenter)
@@ -469,18 +584,18 @@ $popupForm.Add_Paint({
     # Hour ticks 00 .. 24
     for ($hr = 0; $hr -le 24; $hr += 3) {
         $tx = [float]($barX + ($hr / 24.0) * $barW)
-        if ($hr -eq 24) { $tx -= 14 } elseif ($hr -gt 0) { $tx -= 7 }
-        $g.DrawString(('{0:D2}' -f $hr), $fTick, $cMuted, $tx, $barY + $barH + 8)
+        if ($hr -eq 24) { $tx -= 13 } elseif ($hr -gt 0) { $tx -= 6.5 }
+        $g.DrawString(('{0:D2}' -f $hr), $fTick, $cMuted, $tx, $barY + $barH + 7)
     }
 
-    # Row 3: Clean intervals summary (today + tomorrow if available)
-    $row3Y = $barY + $barH + 26
+    # Row 3: Crisp outage intervals
+    $row3Y = $barY + $barH + 25
     $todayText = if ($st -and $st.intervals -and $st.intervals.Count -gt 0) {
         'Відкл.: ' + (($st.intervals | ForEach-Object { "$($_[0])–$($_[1])" }) -join '  ·  ')
     } else {
         'Сьогодні без відключень'
     }
-    $g.DrawString($todayText, $fSmall, $cText, (New-Object System.Drawing.RectangleF(14, $row3Y, $w - 28, 18)))
+    $g.DrawString($todayText, $fSmall, $cText, (New-Object System.Drawing.RectangleF(14, $row3Y, $w - 28, 16)))
 
     if ($st -and $null -ne $st.tmrIntervals) {
         $tmrText = if ($st.tmrIntervals.Count -gt 0) {
@@ -488,13 +603,15 @@ $popupForm.Add_Paint({
         } else {
             'Завтра без відключень'
         }
-        $g.DrawString($tmrText, $fTick, $cAmber, (New-Object System.Drawing.RectangleF(14, $row3Y + 18, $w - 28, 16)))
+        $g.DrawString($tmrText, $fTick, $cAmber, (New-Object System.Drawing.RectangleF(14, $row3Y + 17, $w - 28, 15)))
     }
 
-    $bgGrad.Dispose(); $outerPath.Dispose(); $borderPen.Dispose(); $pillPath.Dispose(); $pillBg.Dispose()
-    $trackPath.Dispose(); $trackBg.Dispose(); $curPath.Dispose(); $curPen.Dispose(); $needlePen.Dispose(); $tagPath.Dispose()
+    $bgGrad.Dispose(); $accentBrush.Dispose(); $outerPath.Dispose(); $borderPen.Dispose()
+    $pillPath.Dispose(); $pillBg.Dispose(); $trackPath.Dispose(); $trackBg.Dispose()
+    $curPath.Dispose(); $curPen.Dispose(); $needlePen.Dispose(); $tagPath.Dispose()
     $fBadge.Dispose(); $fStatus.Dispose(); $fSmall.Dispose(); $fTick.Dispose(); $fNowTag.Dispose()
-    $cText.Dispose(); $cMuted.Dispose(); $cAmber.Dispose(); $cGreen.Dispose(); $cRed.Dispose(); $cDark.Dispose()
+    $cText.Dispose(); $cMuted.Dispose(); $cAmber.Dispose(); $cGreen.Dispose(); $cGreenBar.Dispose()
+    $cRed.Dispose(); $cRedBar.Dispose(); $cDark.Dispose()
 })
 
 $popupForm.Add_Click({ Start-Process $SiteUrl })
@@ -502,11 +619,12 @@ $popupForm.Add_Click({ Start-Process $SiteUrl })
 function Show-HoverPopup {
     if ($popupForm.Visible) { return }
     $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-    $px = $wa.Right - $popupForm.Width - 12
-    $py = $wa.Bottom - $popupForm.Height - 10
+    $pad = [int][Math]::Round(12 * $script:DpiScale)
+    $px = $wa.Right - $popupForm.Width - $pad
+    $py = $wa.Bottom - $popupForm.Height - $pad
     $popupForm.Location = New-Object System.Drawing.Point($px, $py)
     $popupForm.Show()
-    $popupForm.ApplyRoundedRegion(14)
+    $popupForm.ApplyModernCorners([int][Math]::Round(12 * $script:DpiScale))
     $popupForm.Invalidate()
 }
 
@@ -603,14 +721,13 @@ $miExit.Add_Click({
     $popupForm.Close()
     $notifyIcon.Visible = $false
     $notifyIcon.Dispose()
+    if ($script:LastIconHandle -ne [IntPtr]::Zero) { [WinNative]::DestroyIcon($script:LastIconHandle) | Out-Null }
     [System.Windows.Forms.Application]::Exit()
 })
 
 $notifyIcon.ContextMenuStrip = $menu
 $notifyIcon.Add_DoubleClick({ Start-Process $SiteUrl })
 
-# Rock-solid hover trigger: record tray icon anchor position, show ONCE (no repeated Invalidate!),
-# and acknowledge active 30-min bell warning on hover
 $notifyIcon.Add_MouseMove({
     $script:TrayAnchorPt = [System.Windows.Forms.Cursor]::Position
     $script:LeaveSince = [DateTime]::MaxValue
@@ -639,16 +756,20 @@ function Update-TrayUI {
     if ($bellPending) {
         $notifyIcon.Icon = New-BellWarningIcon ([bool]$st.isOff)
     } else {
-        $color = if ($st.gav) {
-            [System.Drawing.Color]::FromArgb(249, 115, 22)
+        if ($st.gav) {
+            $c1 = [System.Drawing.Color]::FromArgb(251, 146, 60)
+            $c2 = [System.Drawing.Color]::FromArgb(234, 88, 12)
         } elseif (-not $st.known) {
-            [System.Drawing.Color]::FromArgb(100, 116, 139)
+            $c1 = [System.Drawing.Color]::FromArgb(148, 163, 184)
+            $c2 = [System.Drawing.Color]::FromArgb(71, 85, 105)
         } elseif ($st.isOff) {
-            [System.Drawing.Color]::FromArgb(239, 68, 68)
+            $c1 = [System.Drawing.Color]::FromArgb(248, 113, 113)
+            $c2 = [System.Drawing.Color]::FromArgb(220, 38, 38)
         } else {
-            [System.Drawing.Color]::FromArgb(16, 185, 129)
+            $c1 = [System.Drawing.Color]::FromArgb(52, 211, 153)
+            $c2 = [System.Drawing.Color]::FromArgb(5, 150, 105)
         }
-        $notifyIcon.Icon = New-StatusIcon $color $q
+        $notifyIcon.Icon = New-StatusIcon $c1 $c2 $q
     }
 
     $leftStr = ''
@@ -699,7 +820,8 @@ function Update-TrayUI {
 Fetch-Schedule | Out-Null
 Update-TrayUI
 
-# Stable hover watcher: stays open as long as cursor rests near the tray icon (<= 34px) OR inside popup card!
+# Stable hover watcher (scaled radius for HiDPI displays)
+$hoverRadius = [int][Math]::Round(36 * $script:DpiScale)
 $hoverWatchTimer = New-Object System.Windows.Forms.Timer
 $hoverWatchTimer.Interval = 140
 $hoverWatchTimer.Add_Tick({
@@ -710,8 +832,8 @@ $hoverWatchTimer.Add_Tick({
     $overPopup = $popupForm.Bounds.Contains($cursor)
     $nearTray = (
         (-not $script:TrayAnchorPt.IsEmpty) -and
-        ([Math]::Abs($cursor.X - $script:TrayAnchorPt.X) -le 34) -and
-        ([Math]::Abs($cursor.Y - $script:TrayAnchorPt.Y) -le 34)
+        ([Math]::Abs($cursor.X - $script:TrayAnchorPt.X) -le $hoverRadius) -and
+        ([Math]::Abs($cursor.Y - $script:TrayAnchorPt.Y) -le $hoverRadius)
     )
 
     if ($overPopup -or $nearTray) {
