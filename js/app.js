@@ -279,34 +279,44 @@
   }
 
   function renderQuickQueueBar() {
-    const wrap = $('#quick-queue-pills');
-    if (!wrap) return;
     const addedQueues = new Set(state.favorites.map((f) => f.queue));
-    wrap.innerHTML = SUBQUEUES.map((sq) => {
+
+    const html = SUBQUEUES.map((sq) => {
       const added = addedQueues.has(sq);
-      return `<button type="button" class="qq-pill ${added ? 'is-added' : ''}" data-qq="${sq}" title="${added ? `Очередь ${sq} уже в избранном (нажмите чтобы добавить ещё карточку)` : `Добавить очередь ${sq} без адреса в 1 клик`}">${added ? '★ ' : '+ '}${sq}</button>`;
+      return `<button type="button" class="qq-pill ${added ? 'is-added' : ''}" data-qq="${sq}" title="${added ? `Очередь ${sq} уже в избранном` : `Добавить очередь ${sq} в избранное`}">${added ? '★ ' : '+ '}${sq}</button>`;
     }).join('');
 
-    wrap.querySelectorAll('.qq-pill').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const sq = btn.dataset.qq;
-        if (state.favorites.length >= MAX_FAVORITES) {
-          showToast(`Лимит ${MAX_FAVORITES} из ${MAX_FAVORITES}. Удалите лишнюю карточку, чтобы добавить новую.`);
-          return;
-        }
-        state.favorites.push({
-          id: `fav-${Date.now()}`,
-          emoji: '⚡',
-          name: `Очередь ${sq}`,
-          address: '',
-          queue: sq,
+    const bindPills = (container, openModalAfter) => {
+      if (!container) return;
+      container.innerHTML = html;
+      container.querySelectorAll('.qq-pill').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const sq = btn.dataset.qq;
+          if (state.favorites.length >= MAX_FAVORITES) {
+            showToast(`Лимит ${MAX_FAVORITES} из ${MAX_FAVORITES}. Удалите лишнюю карточку в «Мои адреса».`);
+            return;
+          }
+          if (openModalAfter) {
+            openFavModal({ emoji: '🏠', name: '', address: '', queue: sq, isNew: true });
+            return;
+          }
+          state.favorites.push({
+            id: `fav-${Date.now()}`,
+            emoji: '⚡',
+            name: `Очередь ${sq}`,
+            address: '',
+            queue: sq,
+          });
+          saveFavorites();
+          renderFavorites();
+          renderMatrix();
+          showToast(`Добавлена очередь ${sq} (можно подписать кнопкой ✏️)`);
         });
-        saveFavorites();
-        renderFavorites();
-        renderMatrix();
-        showToast(`Добавлена очередь ${sq} (можно подписать кнопкой ✏️)`);
       });
-    });
+    };
+
+    bindPills($('#quick-queue-pills'), false);
+    bindPills($('#search-quick-queue-pills'), true);
   }
 
   // ---------- Schedule Math ----------
@@ -1250,7 +1260,7 @@
     $$('.tab-btn').forEach((btn) => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
 
     $('#btn-add-fav').addEventListener('click', () => openFavModal());
-    $('#btn-manual-from-search').addEventListener('click', () => openFavModal());
+    $('#btn-manual-from-search')?.addEventListener('click', () => openFavModal());
     $('#btn-sync-fav').addEventListener('click', shareAllFavoritesUrl);
     $('#btn-share-all').addEventListener('click', shareAllFavoritesUrl);
     $('#btn-refresh').addEventListener('click', () => loadAllData(true));

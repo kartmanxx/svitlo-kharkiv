@@ -92,34 +92,39 @@
 
       <!-- TAB 2: ADDRESS & QUEUE SEARCH -->
       <section id="tab-search" class="tab-panel">
-        <div class="official-helper-card">
-          <div class="official-helper-top">
+        <div class="official-embed-card">
+          <div class="official-embed-head">
             <div>
-              <h3>Как узнать точную подочередь (1.1–6.2) по улице и дому?</h3>
+              <h3>🏠 Официальная проверка очереди по улице и дому (весь Харьков и область)</h3>
               <p class="muted">
-                Поиск ниже ищет по официальному справочнику <strong>2026–2027</strong> (вся область + предприятия Харькова)
-                и по справочнику жилых улиц <strong>г. Харькова (архив 2024)</strong>.
-                Поскольку жилые дома Харькова обленерго обновляет динамически, точную подочередь <code>.1/.2</code> для своего дома лучше 1 раз сверить через официальные сервисы:
+                Выберите <strong>Населений пункт</strong> (например, <code>м. Харків</code>), <strong>Вулиця</strong> и <strong>Будинок</strong>, нажмите <strong>Відіслати</strong> — система «Харківобленерго» сразу покажет вашу точную подочередь (например, <code>2.1</code>).
               </p>
             </div>
+            <div class="official-links-inline">
+              <a href="https://www.oblenergo.kharkiv.ua/uk/gaoinfo" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">↗ Открыть отдельно</a>
+              <a href="https://t.me/Kooz2bot" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">🤖 @Kooz2bot</a>
+              <a href="https://t.me/Kharkiv1562Bot" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">🏙️ Бот 1562</a>
+            </div>
           </div>
-          <div class="official-links">
-            <a href="https://www.oblenergo.kharkiv.ua/uk/gaoinfo" target="_blank" rel="noopener" class="btn btn-primary btn-sm">
-              🌐 Проверить дом на oblenergo.kharkiv.ua
-            </a>
-            <a href="https://t.me/Kooz2bot" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">
-              🤖 Бот @Kooz2bot
-            </a>
-            <a href="https://t.me/Kharkiv1562Bot" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">
-              🏙️ Бот 1562 Харьков
-            </a>
-            <button id="btn-manual-from-search" class="btn btn-ghost btn-sm">
-              ➕ Уже знаю очередь — добавить в избранное
-            </button>
+
+          <div class="official-iframe-wrap">
+            <iframe
+              id="oblenergo-iframe"
+              src="https://pa.oblenergo.kharkiv.ua/frontend/web/index.php/uk/portal-application/disconnection-by-address"
+              title="Официальный поиск очереди по адресу — АТ Харківобленерго"
+              loading="lazy"
+              referrerpolicy="no-referrer"
+            ></iframe>
+          </div>
+
+          <div class="after-lookup-bar">
+            <div class="quick-queue-label">✅ Узнали свою очередь выше? Нажмите на неё, чтобы сразу сохранить в «Мои адреса»:</div>
+            <div class="quick-queue-pills" id="search-quick-queue-pills"></div>
           </div>
         </div>
 
         <div class="search-box-wrap">
+          <h3 class="sub-heading" style="margin-bottom:8px">📄 Быстрый поиск по PDF-справочникам (без капчи — область, ТРЦ и архив Харькова)</h3>
           <div class="search-input-row">
             <span class="search-icon" aria-hidden="true">🔎</span>
             <input
