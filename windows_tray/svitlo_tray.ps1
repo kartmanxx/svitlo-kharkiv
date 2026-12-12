@@ -1,10 +1,9 @@
 ﻿# Світло Харків — Windows System Tray Widget (zero dependencies, no console window)
 # Features:
-#  - Completely silent background launch via launch_hidden.vbs (no black window)
-#  - Hover over tray icon -> sleek graphic 24h red/green schedule popup with enlarged current-time slot
-#  - 30 minutes before power OFF or ON -> icon switches to a golden BELL (with red/green dot)
-#    until you hover your mouse over it (ideal for UPS / inverter users!)
-#  - Windows toast/balloon notifications, queue selector (1.1-6.2), time offset, startup toggle
+#  - Silent hidden launch via start_tray.vbs / launch_hidden.vbs (no black console window)
+#  - Rock-solid hover card (no flicker, stays open while mouse rests on tray icon OR card)
+#  - Rounded Windows 11 Fluent-style dark card (400x170) with 24h red/green bar & enlarged NOW slot
+#  - Golden BELL icon 30 min before power OFF or ON (with red/green dot) until hovered (UPS-friendly)
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -14,20 +13,44 @@ $createdNew = $false
 $mutex = New-Object System.Threading.Mutex($true, 'Global\SvitloKharkivTraySingleInstance', [ref]$createdNew)
 if (-not $createdNew) { exit 0 }
 
-# Helper WinForms subclass: borderless popup that shows WITHOUT stealing window focus
+# Borderless rounded popup that opens WITHOUT stealing focus + native Win11 rounded corners/shadow
 $popupTypeCode = @"
 using System;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 public class HoverPopupForm : Form {
+    [DllImport("dwmapi.dll", PreserveSig = true)]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
     public HoverPopupForm() {
         this.FormBorderStyle = FormBorderStyle.None;
         this.ShowInTaskbar = false;
         this.TopMost = true;
         this.StartPosition = FormStartPosition.Manual;
         this.DoubleBuffered = true;
+        this.SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
         this.BackColor = Color.FromArgb(15, 23, 42);
+    }
+
+    public void ApplyRoundedRegion(int radius) {
+        // Try native Windows 11 rounded corners + drop shadow first
+        try {
+            int pref = 2; // DWMWCP_ROUND
+            DwmSetWindowAttribute(this.Handle, 33, ref pref, sizeof(int));
+        } catch {}
+
+        // Also set crisp rounded GraphicsPath region for Windows 10 compatibility
+        GraphicsPath path = new GraphicsPath();
+        int d = radius * 2;
+        path.AddArc(0, 0, d, d, 180, 90);
+        path.AddArc(this.Width - d, 0, d, d, 270, 90);
+        path.AddArc(this.Width - d, this.Height - d, d, d, 0, 90);
+        path.AddArc(0, this.Height - d, d, d, 90, 90);
+        path.CloseFigure();
+        this.Region = new Region(path);
     }
 
     protected override bool ShowWithoutActivation {
@@ -77,8 +100,10 @@ $script:Schedule = $null
 $script:NotifiedKeys = @{}
 $script:AckedBellKeys = @{}
 $script:LastGavAlertId = ''
-$script:LastMouseOverTray = [DateTime]::MinValue
 $script:CurrentState = $null
+$script:TrayAnchorPt = [System.Drawing.Point]::Empty
+$script:LeaveSince = [DateTime]::MaxValue
+$script:PinnedUntil = [DateTime]::MinValue
 
 function Get-KyivNow {
     try {
@@ -127,11 +152,26 @@ function Build-48Slots($intervals) {
     return $slots
 }
 
+function New-RoundedRectPath([float]$x, [float]$y, [float]$w, [float]$h, [float]$r) {
+    $path = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $d = [Math]::Min($r * 2, [Math]::Min($w, $h))
+    if ($d -le 0.5) {
+        $path.AddRectangle((New-Object System.Drawing.RectangleF($x, $y, $w, $h)))
+        return $path
+    }
+    $path.AddArc($x, $y, $d, $d, 180, 90)
+    $path.AddArc($x + $w - $d, $y, $d, $d, 270, 90)
+    $path.AddArc($x + $w - $d, $y + $h - $d, $d, $d, 0, 90)
+    $path.AddArc($x, $y + $h - $d, $d, $d, 90, 90)
+    $path.CloseFigure()
+    return $path
+}
+
 function Fetch-Schedule {
     try {
         $wc = New-Object System.Net.WebClient
         $wc.Encoding = [System.Text.Encoding]::UTF8
-        $wc.Headers.Add('User-Agent', 'SvitloKharkivTray/2.0')
+        $wc.Headers.Add('User-Agent', 'SvitloKharkivTray/2.1')
         $raw = $wc.DownloadString("$RemoteJson?t=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())")
         $script:Schedule = $raw | ConvertFrom-Json
         return $true
@@ -177,13 +217,11 @@ function New-BellWarningIcon([bool]$upcomingPowerOn) {
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $g.Clear([System.Drawing.Color]::Transparent)
 
-    # Dark circular backdrop for crisp visibility on light & dark taskbars
-    $bgBrush = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(240, 15, 23, 42))
+    $bgBrush = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(245, 15, 23, 42))
     $g.FillEllipse($bgBrush, 1, 1, 30, 30)
     $ringPen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(250, 204, 21)), 2
     $g.DrawEllipse($ringPen, 2, 2, 28, 28)
 
-    # Bell body polygon + dome
     $bellBrush = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(250, 204, 21))
     $g.FillEllipse($bellBrush, 14, 5, 4, 4)
     $g.FillPie($bellBrush, 9, 8, 14, 14, 180, 180)
@@ -194,10 +232,8 @@ function New-BellWarningIcon([bool]$upcomingPowerOn) {
         (New-Object System.Drawing.PointF(7, 22))
     )
     $g.FillPolygon($bellBrush, $pts)
-    # Clapper
     $g.FillEllipse($bellBrush, 13, 23, 6, 4)
 
-    # Corner indicator dot: GREEN = power coming ON soon (check grid for UPS!), RED = power going OFF soon
     $dotColor = if ($upcomingPowerOn) { [System.Drawing.Color]::FromArgb(16, 185, 129) } else { [System.Drawing.Color]::FromArgb(239, 68, 68) }
     $dotBrush = New-Object System.Drawing.SolidBrush $dotColor
     $g.FillEllipse([System.Drawing.Brushes]::White, 20, 2, 11, 11)
@@ -252,7 +288,7 @@ function Get-LiveState {
             $left = $e - $nowMin
             return @{
                 known = $true; isOff = $true; gav = $gavActive
-                text = "Немає світла · увімкнення о $($pair[1])"
+                text = "Немає світла · вкл о $($pair[1])"
                 nextEvent = "Увімкнення о $($pair[1])"
                 eventKey = "$todayKey-on-$($pair[1])-$q-$off"
                 minsLeft = $left
@@ -269,7 +305,7 @@ function Get-LiveState {
             $left = $s - $nowMin
             return @{
                 known = $true; isOff = $false; gav = $gavActive
-                text = "Світло є · відключення о $($pair[0])"
+                text = "Світло є · відкл о $($pair[0])"
                 nextEvent = "Відключення о $($pair[0])"
                 eventKey = "$todayKey-off-$($pair[0])-$q-$off"
                 minsLeft = $left
@@ -293,10 +329,14 @@ function Get-LiveState {
 }
 
 # =============================================================
-# Graphic Hover Popup Card (Green/Red 24h bar + Enlarged NOW!)
+# Sleek Rounded Graphic Hover Card (410x164 — slim & modern!)
 # =============================================================
 $popupForm = New-Object HoverPopupForm
-$popupForm.Size = New-Object System.Drawing.Size(440, 218)
+$popupForm.Size = New-Object System.Drawing.Size(412, 166)
+
+$popupForm.Add_Shown({
+    $popupForm.ApplyRoundedRegion(14)
+})
 
 $popupForm.Add_Paint({
     param($sender, $e)
@@ -310,10 +350,18 @@ $popupForm.Add_Paint({
     $q = $script:Config.queue
     $off = [int]$script:Config.offsetMin
 
-    # Dark card background + subtle border
-    $bgBrush = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(15, 23, 42))
-    $g.FillRectangle($bgBrush, 0, 0, $w, $h)
-    $borderColor = if ($st -and $st.gav) {
+    # Smooth dark gradient backdrop
+    $rectAll = New-Object System.Drawing.Rectangle(0, 0, $w, $h)
+    $bgGrad = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+        $rectAll,
+        [System.Drawing.Color]::FromArgb(14, 21, 38),
+        [System.Drawing.Color]::FromArgb(22, 32, 54),
+        45.0
+    )
+    $g.FillRectangle($bgGrad, $rectAll)
+
+    # Rounded outer glow border
+    $accentColor = if ($st -and $st.gav) {
         [System.Drawing.Color]::FromArgb(249, 115, 22)
     } elseif ($st -and $st.known -and $st.minsLeft -ge 0 -and $st.minsLeft -le $WarnLeadMin) {
         [System.Drawing.Color]::FromArgb(250, 204, 21)
@@ -322,130 +370,143 @@ $popupForm.Add_Paint({
     } else {
         [System.Drawing.Color]::FromArgb(16, 185, 129)
     }
-    $borderPen = New-Object System.Drawing.Pen $borderColor, 2
-    $g.DrawRectangle($borderPen, 1, 1, $w - 2, $h - 2)
+    $outerPath = New-RoundedRectPath 1 1 ($w - 2.5) ($h - 2.5) 14
+    $borderPen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(170, $accentColor.R, $accentColor.G, $accentColor.B)), 1.8
+    $g.DrawPath($borderPen, $outerPath)
 
-    $fTitle  = New-Object System.Drawing.Font('Segoe UI', 11, [System.Drawing.FontStyle]::Bold)
+    $fBadge  = New-Object System.Drawing.Font('Segoe UI', 8.5, [System.Drawing.FontStyle]::Bold)
     $fStatus = New-Object System.Drawing.Font('Segoe UI', 9.5, [System.Drawing.FontStyle]::Bold)
     $fSmall  = New-Object System.Drawing.Font('Segoe UI', 8)
-    $fTick   = New-Object System.Drawing.Font('Segoe UI', 7.5)
-    $fNowTag = New-Object System.Drawing.Font('Segoe UI', 7.5, [System.Drawing.FontStyle]::Bold)
+    $fTick   = New-Object System.Drawing.Font('Segoe UI', 7.2)
+    $fNowTag = New-Object System.Drawing.Font('Segoe UI', 7.2, [System.Drawing.FontStyle]::Bold)
 
     $cText   = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(241, 245, 249))
     $cMuted  = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(148, 163, 184))
     $cAmber  = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(250, 204, 21))
     $cGreen  = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(16, 185, 129))
     $cRed    = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(239, 68, 68))
+    $cDark   = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(15, 23, 42))
 
-    # Top title + Queue pill
-    $offLabel = if ($off -ne 0) { if ($off -gt 0) { " (+$off хв)" } else { " ($off хв)" } } else { '' }
-    $g.DrawString("Світло Харків  ·  Черга $q$offLabel", $fTitle, $cText, 14, 10)
+    # Row 1: Queue pill + Status text + Live time on right
+    $offLabel = if ($off -ne 0) { if ($off -gt 0) { "+$off" } else { "$off" } } else { '' }
+    $pillText = if ($offLabel) { "$q ($offLabel)" } else { "Черга $q" }
+    $pillW = [Math]::Max(68, ($g.MeasureString($pillText, $fBadge).Width + 16))
+    $pillPath = New-RoundedRectPath 14 11 $pillW 22 11
+    $pillBg = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(42, 245, 158, 11))
+    $g.FillPath($pillBg, $pillPath)
+    $sfCenter = New-Object System.Drawing.StringFormat
+    $sfCenter.Alignment = [System.Drawing.StringAlignment]::Center
+    $sfCenter.LineAlignment = [System.Drawing.StringAlignment]::Center
+    $g.DrawString($pillText, $fBadge, $cAmber, (New-Object System.Drawing.RectangleF(14, 11, $pillW, 22)), $sfCenter)
 
-    $nowDt = if ($st -and $st.now) { $st.now } else { Get-KyivNow }
-    $timeNowStr = $nowDt.ToString('HH:mm')
-    $sfRight = New-Object System.Drawing.StringFormat
-    $sfRight.Alignment = [System.Drawing.StringAlignment]::Far
-    $g.DrawString("Київ $timeNowStr", $fSmall, $cAmber, (New-Object System.Drawing.RectangleF(14, 13, $w - 28, 20)), $sfRight)
-
-    # Status line
-    $statusBrush = if ($st -and $st.isOff) { $cRed } else { $cGreen }
     $leftTxt = ''
     if ($st -and $st.minsLeft -ge 0) {
         $lh = [Math]::Floor($st.minsLeft / 60)
         $lm = $st.minsLeft % 60
-        $leftTxt = if ($lh -gt 0) { " (через ${lh} год ${lm} хв)" } else { " (через ${lm} хв!)" }
+        $leftTxt = if ($lh -gt 0) { " · ${lh}г ${lm}хв" } else { " · ${lm} хв!" }
     }
+    $statusBrush = if ($st -and $st.isOff) { $cRed } else { $cGreen }
     $statusLine = if ($st) { "$($st.text)$leftTxt" } else { 'Завантаження...' }
     if ($st -and $st.gav) { $statusLine = "ГАВ! $statusLine" }
-    $g.DrawString($statusLine, $fStatus, $statusBrush, 14, 36)
+    $g.DrawString($statusLine, $fStatus, $statusBrush, (14 + $pillW + 8), 13)
 
-    # 30-min UPS check alert hint
-    if ($st -and $st.known -and $st.minsLeft -ge 0 -and $st.minsLeft -le $WarnLeadMin) {
+    # Row 1.5 (optional 30-min UPS hint)
+    $nowDt = if ($st -and $st.now) { $st.now } else { Get-KyivNow }
+    $timeNowStr = $nowDt.ToString('HH:mm')
+    $inWarn = ($st -and $st.known -and $st.minsLeft -ge 0 -and $st.minsLeft -le $WarnLeadMin)
+    if ($inWarn) {
         $upsMsg = if ($st.isOff) { '🔔 Скоро увімкнення — час перевіряти мережу / ДБЖ!' } else { '🔔 Скоро відключення — підготуйте ДБЖ!' }
-        $g.DrawString($upsMsg, $fSmall, $cAmber, 14, 56)
+        $g.DrawString($upsMsg, $fSmall, $cAmber, 14, 37)
     }
 
-    # 24h Graphic Bar (48 slots) — with ENLARGED current-time slot!
+    # Row 2: 24h Rounded Bar (48 slots) with ENLARGED current-time slot
     $barX = 14
-    $barY = 92
+    $barY = if ($inWarn) { 74 } else { 66 }
     $barW = $w - 28
-    $barH = 28
+    $barH = 26
     $slots = if ($st) { Build-48Slots $st.intervals } else { New-Object bool[] 48 }
     $nowMin = $nowDt.Hour * 60 + $nowDt.Minute
     $curSlotIdx = [Math]::Min(47, [Math]::Floor($nowMin / 30))
     $stepW = $barW / 48.0
 
-    # Draw regular 47 slots first
+    # Soft dark track behind bar
+    $trackPath = New-RoundedRectPath ($barX - 2) ($barY - 2) ($barW + 4) ($barH + 4) 6
+    $trackBg = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(90, 2, 6, 23))
+    $g.FillPath($trackBg, $trackPath)
+
     for ($i = 0; $i -lt 48; $i++) {
         if ($i -eq $curSlotIdx) { continue }
-        $sx = [float]($barX + $i * $stepW)
-        $sw = [float]([Math]::Max(2.0, $stepW - 1.5))
+        $sx = [float]($barX + $i * $stepW + 0.6)
+        $sw = [float]([Math]::Max(2.0, $stepW - 1.4))
+        $sp = New-RoundedRectPath $sx $barY $sw $barH 2.5
         $b = if ($slots[$i]) { $cRed } else { $cGreen }
-        $g.FillRectangle($b, $sx, $barY, $sw, $barH)
+        $g.FillPath($b, $sp)
+        $sp.Dispose()
     }
 
-    # Draw CURRENT slot ENLARGED (taller, wider, bright white-gold outline + time label above)
+    # Enlarged current-time slot (taller, wider, rounded + gold border + exact white needle)
     $cx = [float]($barX + $curSlotIdx * $stepW - 2.0)
-    $cw = [float]($stepW + 3.0)
-    $cy = [float]($barY - 6)
-    $ch = [float]($barH + 12)
+    $cw = [float]($stepW + 4.0)
+    $cy = [float]($barY - 5)
+    $ch = [float]($barH + 10)
+    $curPath = New-RoundedRectPath $cx $cy $cw $ch 3.5
     $cb = if ($slots[$curSlotIdx]) { $cRed } else { $cGreen }
-    $g.FillRectangle($cb, $cx, $cy, $cw, $ch)
-    $curPen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(253, 224, 71)), 2
-    $g.DrawRectangle($curPen, $cx, $cy, $cw, $ch)
+    $g.FillPath($cb, $curPath)
+    $curPen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(253, 224, 71)), 1.8
+    $g.DrawPath($curPen, $curPath)
 
-    # Exact current-minute vertical needle inside current slot + time pill above
     $exactX = [float]($barX + ($nowMin / 1440.0) * $barW)
-    $needlePen = New-Object System.Drawing.Pen ([System.Drawing.Color]::White), 2
-    $g.DrawLine($needlePen, $exactX, $cy - 3, $exactX, $cy + $ch + 3)
+    $needlePen = New-Object System.Drawing.Pen ([System.Drawing.Color]::White), 1.8
+    $g.DrawLine($needlePen, $exactX, $cy - 2, $exactX, $cy + $ch + 2)
 
-    $tagW = 40
+    # Rounded time pill right above current slot
+    $tagW = 38
     $tagX = [Math]::Max($barX, [Math]::Min($barX + $barW - $tagW, $exactX - ($tagW / 2)))
-    $g.FillRectangle($cAmber, $tagX, $cy - 18, $tagW, 14)
-    $darkBrush = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(15, 23, 42))
-    $sfCenter = New-Object System.Drawing.StringFormat
-    $sfCenter.Alignment = [System.Drawing.StringAlignment]::Center
-    $g.DrawString($timeNowStr, $fNowTag, $darkBrush, (New-Object System.Drawing.RectangleF($tagX, $cy - 18, $tagW, 14)), $sfCenter)
+    $tagPath = New-RoundedRectPath $tagX ($cy - 17) $tagW 14 5
+    $g.FillPath($cAmber, $tagPath)
+    $g.DrawString($timeNowStr, $fNowTag, $cDark, (New-Object System.Drawing.RectangleF($tagX, $cy - 17, $tagW, 14)), $sfCenter)
 
     # Hour ticks 00 .. 24
     for ($hr = 0; $hr -le 24; $hr += 3) {
         $tx = [float]($barX + ($hr / 24.0) * $barW)
-        if ($hr -eq 24) { $tx -= 16 } elseif ($hr -gt 0) { $tx -= 8 }
-        $g.DrawString(('{0:D2}' -f $hr), $fTick, $cMuted, $tx, $barY + $barH + 9)
+        if ($hr -eq 24) { $tx -= 14 } elseif ($hr -gt 0) { $tx -= 7 }
+        $g.DrawString(('{0:D2}' -f $hr), $fTick, $cMuted, $tx, $barY + $barH + 8)
     }
 
-    # Intervals list (today + tomorrow if available)
+    # Row 3: Clean intervals summary (today + tomorrow if available)
+    $row3Y = $barY + $barH + 26
     $todayText = if ($st -and $st.intervals -and $st.intervals.Count -gt 0) {
-        'Сьогодні відкл.: ' + (($st.intervals | ForEach-Object { "$($_[0])–$($_[1])" }) -join ', ')
+        'Відкл.: ' + (($st.intervals | ForEach-Object { "$($_[0])–$($_[1])" }) -join '  ·  ')
     } else {
-        'Сьогодні: без відключень'
+        'Сьогодні без відключень'
     }
-    $g.DrawString($todayText, $fSmall, $cText, (New-Object System.Drawing.RectangleF(14, 146, $w - 28, 32)))
+    $g.DrawString($todayText, $fSmall, $cText, (New-Object System.Drawing.RectangleF(14, $row3Y, $w - 28, 18)))
 
     if ($st -and $null -ne $st.tmrIntervals) {
         $tmrText = if ($st.tmrIntervals.Count -gt 0) {
-            'Завтра відкл.: ' + (($st.tmrIntervals | ForEach-Object { "$($_[0])–$($_[1])" }) -join ', ')
+            'Завтра: ' + (($st.tmrIntervals | ForEach-Object { "$($_[0])–$($_[1])" }) -join '  ·  ')
         } else {
-            'Завтра: без відключень'
+            'Завтра без відключень'
         }
-        $g.DrawString($tmrText, $fSmall, $cAmber, (New-Object System.Drawing.RectangleF(14, 174, $w - 28, 22)))
-    } else {
-        $g.DrawString('Клік по картці — відкрити сайт · ПКМ по іконці — змінити чергу', $fTick, $cMuted, 14, 194)
+        $g.DrawString($tmrText, $fTick, $cAmber, (New-Object System.Drawing.RectangleF(14, $row3Y + 18, $w - 28, 16)))
     }
 
-    $bgBrush.Dispose(); $borderPen.Dispose(); $fTitle.Dispose(); $fStatus.Dispose(); $fSmall.Dispose()
-    $fTick.Dispose(); $fNowTag.Dispose(); $cText.Dispose(); $cMuted.Dispose(); $cAmber.Dispose()
-    $cGreen.Dispose(); $cRed.Dispose(); $curPen.Dispose(); $needlePen.Dispose(); $darkBrush.Dispose()
+    $bgGrad.Dispose(); $outerPath.Dispose(); $borderPen.Dispose(); $pillPath.Dispose(); $pillBg.Dispose()
+    $trackPath.Dispose(); $trackBg.Dispose(); $curPath.Dispose(); $curPen.Dispose(); $needlePen.Dispose(); $tagPath.Dispose()
+    $fBadge.Dispose(); $fStatus.Dispose(); $fSmall.Dispose(); $fTick.Dispose(); $fNowTag.Dispose()
+    $cText.Dispose(); $cMuted.Dispose(); $cAmber.Dispose(); $cGreen.Dispose(); $cRed.Dispose(); $cDark.Dispose()
 })
 
 $popupForm.Add_Click({ Start-Process $SiteUrl })
 
 function Show-HoverPopup {
+    if ($popupForm.Visible) { return }
     $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
     $px = $wa.Right - $popupForm.Width - 12
     $py = $wa.Bottom - $popupForm.Height - 10
     $popupForm.Location = New-Object System.Drawing.Point($px, $py)
-    if (-not $popupForm.Visible) { $popupForm.Show() }
+    $popupForm.Show()
+    $popupForm.ApplyRoundedRegion(14)
     $popupForm.Invalidate()
 }
 
@@ -482,7 +543,8 @@ $menu.Items.Add('-') | Out-Null
 
 $miShowCard = $menu.Items.Add('📊 Показати картку графіка')
 $miShowCard.Add_Click({
-    $script:LastMouseOverTray = [DateTime]::Now.AddSeconds(4)
+    $script:PinnedUntil = [DateTime]::Now.AddSeconds(4)
+    $script:LeaveSince = [DateTime]::MaxValue
     Show-HoverPopup
 })
 
@@ -547,18 +609,20 @@ $miExit.Add_Click({
 $notifyIcon.ContextMenuStrip = $menu
 $notifyIcon.Add_DoubleClick({ Start-Process $SiteUrl })
 
-# On mouse hover over tray icon:
-#  1) Show graphic 24h popup card
-#  2) Acknowledge active 30-min bell warning so icon returns from bell to normal status
+# Rock-solid hover trigger: record tray icon anchor position, show ONCE (no repeated Invalidate!),
+# and acknowledge active 30-min bell warning on hover
 $notifyIcon.Add_MouseMove({
-    $script:LastMouseOverTray = [DateTime]::Now
+    $script:TrayAnchorPt = [System.Windows.Forms.Cursor]::Position
+    $script:LeaveSince = [DateTime]::MaxValue
     if ($script:CurrentState -and $script:CurrentState.eventKey -and -not $script:AckedBellKeys.ContainsKey($script:CurrentState.eventKey)) {
         if ($script:CurrentState.minsLeft -ge 0 -and $script:CurrentState.minsLeft -le $WarnLeadMin) {
             $script:AckedBellKeys[$script:CurrentState.eventKey] = $true
             Update-TrayUI
         }
     }
-    Show-HoverPopup
+    if (-not $popupForm.Visible) {
+        Show-HoverPopup
+    }
 })
 
 function Update-TrayUI {
@@ -569,7 +633,6 @@ function Update-TrayUI {
     foreach ($k in $queueItems.Keys) { $queueItems[$k].Checked = ($k -eq $q) }
     foreach ($k in $offsetItems.Keys) { $offsetItems[$k].Checked = ($k -eq [int]$script:Config.offsetMin) }
 
-    # Check if we should show the 30-minute BELL warning icon (until hovered!)
     $inWarnWindow = ($st.known -and $st.minsLeft -ge 0 -and $st.minsLeft -le $WarnLeadMin -and $st.eventKey)
     $bellPending = ($inWarnWindow -and -not $script:AckedBellKeys.ContainsKey($st.eventKey))
 
@@ -610,7 +673,6 @@ function Update-TrayUI {
 
     if ($popupForm.Visible) { $popupForm.Invalidate() }
 
-    # 30-minute Windows notification (fires once per event)
     if ($inWarnWindow -and -not $script:NotifiedKeys.ContainsKey($st.eventKey)) {
         $script:NotifiedKeys[$st.eventKey] = $true
         $upsHint = if ($st.isOff) { 'Час перевіряти мережу / ДБЖ!' } else { 'Підготуйте ДБЖ!' }
@@ -622,7 +684,6 @@ function Update-TrayUI {
         )
     }
 
-    # GAV alert
     if ($st.gav -and $script:Schedule.emergency.latestGav.id -and $script:LastGavAlertId -ne $script:Schedule.emergency.latestGav.id) {
         $script:LastGavAlertId = $script:Schedule.emergency.latestGav.id
         $notifyIcon.ShowBalloonTip(
@@ -638,16 +699,29 @@ function Update-TrayUI {
 Fetch-Schedule | Out-Null
 Update-TrayUI
 
-# Auto-hide hover popup once cursor leaves both tray area and popup card
+# Stable hover watcher: stays open as long as cursor rests near the tray icon (<= 34px) OR inside popup card!
 $hoverWatchTimer = New-Object System.Windows.Forms.Timer
-$hoverWatchTimer.Interval = 220
+$hoverWatchTimer.Interval = 140
 $hoverWatchTimer.Add_Tick({
-    if ($popupForm.Visible) {
-        $cursor = [System.Windows.Forms.Cursor]::Position
-        $overPopup = $popupForm.Bounds.Contains($cursor)
-        $sinceTrayHover = ([DateTime]::Now - $script:LastMouseOverTray).TotalMilliseconds
-        if (-not $overPopup -and $sinceTrayHover -gt 550) {
+    if (-not $popupForm.Visible) { return }
+    if ([DateTime]::Now -lt $script:PinnedUntil) { return }
+
+    $cursor = [System.Windows.Forms.Cursor]::Position
+    $overPopup = $popupForm.Bounds.Contains($cursor)
+    $nearTray = (
+        (-not $script:TrayAnchorPt.IsEmpty) -and
+        ([Math]::Abs($cursor.X - $script:TrayAnchorPt.X) -le 34) -and
+        ([Math]::Abs($cursor.Y - $script:TrayAnchorPt.Y) -le 34)
+    )
+
+    if ($overPopup -or $nearTray) {
+        $script:LeaveSince = [DateTime]::MaxValue
+    } else {
+        if ($script:LeaveSince -eq [DateTime]::MaxValue) {
+            $script:LeaveSince = [DateTime]::Now
+        } elseif (([DateTime]::Now - $script:LeaveSince).TotalMilliseconds -ge 350) {
             $popupForm.Hide()
+            $script:LeaveSince = [DateTime]::MaxValue
         }
     }
 })
