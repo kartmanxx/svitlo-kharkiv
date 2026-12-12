@@ -1,4 +1,4 @@
-const CACHE_NAME = 'svitlo-kharkiv-v10';
+const CACHE_NAME = 'svitlo-kharkiv-v11';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -25,34 +25,21 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
+  if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
-  // Network-first for JSON data so schedules stay fresh, fallback to cache offline
-  if (url.pathname.endsWith('.json')) {
-    event.respondWith(
-      fetch(event.request)
-        .then((resp) => {
+  if (url.origin !== self.location.origin) return;
+
+  // Network-first for all same-origin app & data files so updates appear immediately on refresh,
+  // with seamless offline cache fallback when there is no internet.
+  event.respondWith(
+    fetch(event.request)
+      .then((resp) => {
+        if (resp && resp.status === 200) {
           const clone = resp.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
-          return resp;
-        })
-        .catch(() => caches.match(event.request))
-    );
-    return;
-  }
-
-  // Stale-while-revalidate for static assets
-  event.respondWith(
-    caches.match(event.request).then((cached) => {
-      const networkFetch = fetch(event.request)
-        .then((resp) => {
-          if (resp && resp.status === 200 && resp.type === 'basic') {
-            const clone = resp.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
-          }
-          return resp;
-        })
-        .catch(() => cached);
-      return cached || networkFetch;
-    })
+        }
+        return resp;
+      })
+      .catch(() => caches.match(event.request))
   );
 });
