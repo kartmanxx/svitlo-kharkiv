@@ -12,6 +12,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="./assets/icon.svg">
   <link rel="apple-touch-icon" href="./assets/icon-192.png">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
   <link rel="stylesheet" href="./css/style.css">
 </head>
 <body>
@@ -52,6 +53,9 @@
       <button class="tab-btn" data-tab="search" role="tab" aria-selected="false">
         <span>🔎 Знайти чергу</span>
       </button>
+      <button class="tab-btn" data-tab="map" role="tab" aria-selected="false">
+        <span>🗺️ Карта</span>
+      </button>
       <button class="tab-btn" data-tab="all" role="tab" aria-selected="false">
         <span>📊 Усі 12 черг</span>
       </button>
@@ -88,11 +92,45 @@
           <div class="quick-queue-pills" id="quick-queue-pills"></div>
         </div>
 
+        <!-- Mini Summary Bar: Where power is ON right now among favorites -->
+        <div id="fav-power-summary" class="fav-power-summary hidden"></div>
+
         <div id="favorites-grid" class="favorites-grid"></div>
       </section>
 
-      <!-- TAB 2: ADDRESS & QUEUE SEARCH -->
+      <!-- TAB 2: ADDRESS & QUEUE SEARCH + FACT DETECTOR -->
       <section id="tab-search" class="tab-panel">
+        <!-- Fact-based Queue Detector -->
+        <div class="detector-card" id="detector-card">
+          <div class="detector-head">
+            <div>
+              <h3>🕵️ Визначити свою чергу за фактом (якщо будинку немає у списку)</h3>
+              <p class="muted">
+                Додайте 2–3 спостереження (коли світло реально було чи зникло) — ми автоматично відсіємо зайве й покажемо, які черги збігаються з вашим будинком на 100%.
+              </p>
+            </div>
+            <button type="button" id="btn-detector-clear" class="mini-btn hidden">Очистити факти</button>
+          </div>
+
+          <div class="detector-quick-row">
+            <button type="button" id="btn-fact-now-off" class="btn btn-danger-soft btn-sm">🔴 Зараз у мене НЕМАЄ світла</button>
+            <button type="button" id="btn-fact-now-on" class="btn btn-success-soft btn-sm">🟢 Зараз у мене Є світло</button>
+          </div>
+
+          <div class="detector-custom-row">
+            <select id="fact-day" class="mini-select" style="flex:0 0 auto;min-width:140px"></select>
+            <input type="time" id="fact-time" class="mini-time" value="09:00">
+            <select id="fact-state" class="mini-select" style="flex:0 0 auto;min-width:155px">
+              <option value="off">🔴 Немає світла</option>
+              <option value="on">🟢 Світло є</option>
+            </select>
+            <button type="button" id="btn-fact-add" class="btn btn-secondary btn-sm">+ Додати факт</button>
+          </div>
+
+          <div id="detector-facts-list" class="detector-facts-list"></div>
+          <div id="detector-results" class="detector-results"></div>
+        </div>
+
         <div class="official-embed-card">
           <div class="official-embed-head">
             <div>
@@ -143,6 +181,33 @@
 
         <div id="search-stats" class="search-stats muted"></div>
         <div id="search-results" class="search-results"></div>
+      </section>
+
+      <!-- TAB 2.5: KHARKIV INTERACTIVE MAP BY QUEUE -->
+      <section id="tab-map" class="tab-panel">
+        <div class="section-header">
+          <div>
+            <h2>🗺️ Орієнтовна карта Харкова та передмістя за чергами</h2>
+            <p class="muted">Перемикайте черги, щоб побачити, в яких районах вони зустрічаються, або дивіться режим «Зараз без світла».</p>
+          </div>
+          <div class="legend">
+            <span class="legend-item"><i class="swatch swatch-off"></i> Ймовірно без світла</span>
+            <span class="legend-item"><i class="swatch swatch-warn"></i> Змішана зона</span>
+            <span class="legend-item"><i class="swatch swatch-on"></i> Ймовірно зі світлом</span>
+          </div>
+        </div>
+
+        <div class="map-controls-bar">
+          <div class="quick-queue-pills" id="map-queue-pills"></div>
+          <div id="map-mode-hint" class="muted" style="font-size:0.82rem"></div>
+        </div>
+
+        <div class="map-container-card">
+          <div id="kharkiv-map" class="kharkiv-map"></div>
+        </div>
+
+        <h3 class="sub-heading" style="margin-top:16px">Райони та зони (<span id="map-zones-count">0</span>)</h3>
+        <div id="map-zones-list" class="map-zones-grid"></div>
       </section>
 
       <!-- TAB 3: ALL 12 SUBQUEUES MATRIX -->
@@ -236,6 +301,18 @@
             <div class="queue-picker" id="queue-picker"></div>
             <input type="hidden" id="fav-queue" required value="1.1">
           </label>
+
+          <label class="field">
+            <span>⏱️ Зсув часу перемикання (якщо ваш будинок вимикають трохи раніше/пізніше)</span>
+            <select id="fav-offset" class="mini-select">
+              <option value="0">Без зсуву (точно за графіком)</option>
+              <option value="15">+15 хв (перемикають пізніше на 15 хв)</option>
+              <option value="30">+30 хв (перемикають пізніше на 30 хв)</option>
+              <option value="60">+60 хв (пізніше на 1 год)</option>
+              <option value="-15">-15 хв (перемикають раніше на 15 хв)</option>
+              <option value="-30">-30 хв (перемикають раніше на 30 хв)</option>
+            </select>
+          </label>
         </div>
 
         <!-- Mode B: Manual Custom Schedule -->
@@ -299,6 +376,7 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="./js/app.js"></script>
 </body>
 </html>

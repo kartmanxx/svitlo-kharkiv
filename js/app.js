@@ -10,6 +10,8 @@
   const STORAGE_FAVS = 'svitlo_kharkiv_favs_v1';
   const STORAGE_THEME = 'svitlo_kharkiv_theme_v1';
   const STORAGE_NOTIFY = 'svitlo_kharkiv_notify_v1';
+  const STORAGE_FACTS = 'svitlo_kharkiv_facts_v1';
+  const STORAGE_SEEN_TMR = 'svitlo_kharkiv_seen_tmr_v1';
   const SUBQUEUES = ['1.1', '1.2', '2.1', '2.2', '3.1', '3.2', '4.1', '4.2', '5.1', '5.2', '6.1', '6.2'];
   const LIVE_MIRROR_URL = 'https://raw.githubusercontent.com/yaroslav2901/OE_OUTAGE_DATA/main/data/Kharkivoblenerho.json';
 
@@ -17,7 +19,12 @@
     schedule: null,
     addresses: [],
     addressMeta: null,
+    mapZones: [],
+    mapFilter: 'live',
+    leafletMap: null,
+    leafletLayerGroup: null,
     favorites: [],
+    facts: [],
     selectedDay: null,
     activeTab: 'favorites',
     searchFilter: 'all',
@@ -207,6 +214,8 @@
       ? rawCi.filter((p) => Array.isArray(p) && p.length === 2 && /^\d{2}:\d{2}$/.test(p[0]) && /^\d{2}:\d{2}$/.test(p[1]))
       : [];
     const queue = SUBQUEUES.includes(f.queue || f.q) ? (f.queue || f.q) : '1.1';
+    const rawOff = Number(f.offsetMin ?? f.o ?? 0);
+    const offsetMin = [-30, -15, 0, 15, 30, 60].includes(rawOff) ? rawOff : 0;
     return {
       id: f.id || fallbackId,
       emoji: f.emoji || f.e || (isManual ? '🛠️' : '🏠'),
@@ -214,6 +223,7 @@
       address: String(f.address || f.a || '').slice(0, 120),
       mode: isManual ? 'manual' : 'queue',
       queue,
+      offsetMin,
       customIntervals,
     };
   }
@@ -395,9 +405,30 @@
     return merged.map(([s, e]) => [minToTime(s), minToTime(e)]);
   }
 
+  function shiftIntervals(intervals, offsetMin) {
+    if (intervals === null || !offsetMin) return intervals;
+    const raw = [];
+    for (const [s, e] of intervals) {
+      const sm = Math.max(0, Math.min(1440, timeToMin(s) + offsetMin));
+      const em = Math.max(0, Math.min(1440, timeToMin(e) + offsetMin));
+      if (em > sm) raw.push([sm, em]);
+    }
+    raw.sort((a, b) => a[0] - b[0]);
+    const merged = [];
+    for (const [s, e] of raw) {
+      if (merged.length && s <= merged[merged.length - 1][1]) {
+        merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], e);
+      } else {
+        merged.push([s, e]);
+      }
+    }
+    return merged.map(([s, e]) => [minToTime(s), minToTime(e)]);
+  }
+
   function getIntervalsForFav(dateStr, fav) {
     if (fav.mode === 'manual') return fav.customIntervals || [];
-    return getIntervalsFor(dateStr, fav.queue);
+    const base = getIntervalsFor(dateStr, fav.queue);
+    return shiftIntervals(base, fav.offsetMin || 0);
   }
 
   function computeLiveStatusForIntervals(todayIntervals, tomorrowIntervals) {
@@ -471,7 +502,11 @@
       const ci = fav.customIntervals || [];
       return computeLiveStatusForIntervals(ci, ci);
     }
-    return computeLiveStatus(fav.queue);
+    const now = getKyivNow();
+    const todayIntervals = getIntervalsForFav(now.dateStr, fav);
+    const tmrStr = state.schedule?.tomorrow;
+    const tmrIntervals = tmrStr ? getIntervalsForFav(tmrStr, fav) : null;
+    return computeLiveStatusForIntervals(todayIntervals, tmrIntervals);
   }
 
   function findMatchingAlerts(fav) {
@@ -558,9 +593,10 @@
   async function loadAllData(manual = false) {
     try {
       const bust = `?t=${Date.now()}`;
-      const [schedRes, addrRes] = await Promise.all([
+      const [schedRes, addrRes, mapRes] = await Promise.all([
         fetch(`./data/schedule.json${bust}`),
         state.addresses.length ? Promise.resolve(null) : fetch(`./data/addresses.json${bust}`),
+        state.mapZones.length ? Promise.resolve(null) : fetch(`./data/map_zones.json${bust}`),
       ]);
 
       if (schedRes.ok) {
@@ -574,8 +610,27 @@
           _norm: normSearch(`${e.s} ${e.a} ${e.q}`),
         }));
       }
+      if (mapRes && mapRes.ok) {
+        const mapJson = await mapRes.json();
+        state.mapZones = mapJson.zones || [];
+      }
 
       await tryMergeLiveMirror();
+
+      // Notify once if tomorrow's schedule has just been published
+      const tmrKey = state.schedule?.tomorrow;
+      if (tmrKey && state.schedule?.days?.[tmrKey]) {
+        const seenTmr = localStorage.getItem(STORAGE_SEEN_TMR);
+        if (seenTmr !== tmrKey) {
+          localStorage.setItem(STORAGE_SEEN_TMR, tmrKey);
+          if (state.notifyEnabled && 'Notification' in window && Notification.permission === 'granted') {
+            new Notification('✨ Світло Харків: зʼявився графік на завтра!', {
+              body: `Графік на ${formatDateHuman(tmrKey, getKyivNow().dateStr)} вже доступний.`,
+              icon: './assets/icon-192.png',
+            });
+          }
+        }
+      }
 
       const now = getKyivNow();
       const availDays = Object.keys(state.schedule?.days || {}).sort();
@@ -652,10 +707,12 @@
     const avail = Object.keys(state.schedule.days || {}).sort();
     const switcher = $('#day-switcher');
 
+    const tmrStr = state.schedule.tomorrow;
     switcher.innerHTML = avail
       .map((d) => {
         const active = d === state.selectedDay ? 'active' : '';
-        return `<button class="day-chip ${active}" data-day="${esc(d)}">${esc(formatDateHuman(d, todayStr))}</button>`;
+        const newTag = d === tmrStr ? '<span class="day-new-badge">✨ Є!</span>' : '';
+        return `<button class="day-chip ${active}" data-day="${esc(d)}">${esc(formatDateHuman(d, todayStr))}${newTag}</button>`;
       })
       .join('');
 
@@ -704,8 +761,49 @@
     `;
   }
 
+  function renderFavPowerSummary() {
+    const box = $('#fav-power-summary');
+    if (!box) return;
+    if (!state.schedule || state.favorites.length < 2) {
+      box.classList.add('hidden');
+      return;
+    }
+
+    const items = state.favorites.map((fav) => ({ fav, live: computeLiveStatusForFav(fav) }));
+    const onOnes = items.filter((x) => x.live.known && !x.live.isOff);
+    const offOnes = items.filter((x) => x.live.known && x.live.isOff);
+
+    let headline = '🔋 Статус усіх обраних адрес зараз:';
+    if (onOnes.length && offOnes.length) {
+      headline = `💡 Зараз світло є тут: ${onOnes.map((x) => `${x.fav.emoji} ${x.fav.name}`).join(', ')}`;
+    } else if (onOnes.length === items.length) {
+      headline = '🟢 Зараз світло є за всіма вашими адресами!';
+    } else if (offOnes.length === items.length) {
+      headline = '🔴 Зараз за графіком відключення за всіма обраними адресами';
+    }
+
+    const chips = items
+      .map(({ fav, live }) => {
+        const cls = !live.known ? '' : live.isOff ? 'off' : 'on';
+        const dot = !live.known ? '⚪' : live.isOff ? '🔴' : '🟢';
+        const shortLeft = live.secondsLeft !== null ? ` · ${formatDurationSec(live.secondsLeft).slice(0, 5)}` : '';
+        return `<button type="button" class="power-chip ${cls}" data-jump-fav="${esc(fav.id)}">${dot} ${esc(fav.name)}${shortLeft}</button>`;
+      })
+      .join('');
+
+    box.classList.remove('hidden');
+    box.innerHTML = `<div class="fav-power-headline">${esc(headline)}</div><div class="fav-power-chips">${chips}</div>`;
+    box.querySelectorAll('[data-jump-fav]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const card = document.querySelector(`[data-fav-id="${CSS.escape(btn.dataset.jumpFav)}"]`);
+        card?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+    });
+  }
+
   function renderFavorites() {
     updateFavCountPill();
+    renderFavPowerSummary();
     const grid = $('#favorites-grid');
     if (!state.schedule) {
       grid.innerHTML = '<div class="empty-state"><div class="muted">Завантаження графіків...</div></div>';
@@ -786,9 +884,12 @@
              </div>`
           : '';
 
+        const offsetTag = !isManual && fav.offsetMin
+          ? `<span class="offset-tag" title="Зсув перемикання">⏱️ ${fav.offsetMin > 0 ? '+' : ''}${fav.offsetMin} хв</span>`
+          : '';
         const badgeHtml = isManual
           ? '<span class="queue-badge manual-badge">🛠️ Ручний</span>'
-          : `<span class="queue-badge">Черга ${esc(fav.queue)}</span>`;
+          : `<div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px"><span class="queue-badge">Черга ${esc(fav.queue)}</span>${offsetTag}</div>`;
 
         return `
           <article class="fav-card ${cardStateClass}" data-fav-id="${esc(fav.id)}">
@@ -820,7 +921,10 @@
             ${alertMatchHtml}
 
             <div class="fav-card-actions">
-              <button class="mini-btn" data-action="share" data-id="${esc(fav.id)}">📤 Поділитися</button>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button class="mini-btn" data-action="share" data-id="${esc(fav.id)}">📤 Поділитися</button>
+                <button class="mini-btn" data-action="png" data-id="${esc(fav.id)}" title="Зберегти або поділитися картинкою PNG">🖼️ PNG</button>
+              </div>
               <div style="display:flex;gap:6px">
                 <button class="mini-btn" data-action="edit" data-id="${esc(fav.id)}">✏️ Змінити</button>
                 <button class="mini-btn danger" data-action="delete" data-id="${esc(fav.id)}">🗑️</button>
@@ -839,6 +943,7 @@
         if (btn.dataset.action === 'edit') openFavModal(fav);
         else if (btn.dataset.action === 'delete') deleteFavorite(id);
         else if (btn.dataset.action === 'share') shareSingleFavorite(fav);
+        else if (btn.dataset.action === 'png') exportFavoritePNG(fav);
       });
     });
   }
@@ -1105,6 +1210,406 @@
       : '<div class="muted">Немає новин за фільтром.</div>';
   }
 
+  // ---------- PNG Card Generator (Canvas) ----------
+  function drawRoundRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  async function exportFavoritePNG(fav) {
+    const intervals = getIntervalsForFav(state.selectedDay, fav) || [];
+    const dayTitle = formatDateHuman(state.selectedDay, getKyivNow().dateStr);
+    const slots = build48Slots(intervals);
+    const offMins = totalOffMinutes(intervals);
+    const onMins = 1440 - offMins;
+
+    const W = 900;
+    const H = 500;
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+
+    // Background
+    const bgGrad = ctx.createLinearGradient(0, 0, W, H);
+    bgGrad.addColorStop(0, '#0f172a');
+    bgGrad.addColorStop(1, '#1e293b');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Inner card
+    drawRoundRect(ctx, 28, 28, W - 56, H - 56, 24);
+    ctx.fillStyle = '#141d31';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Header
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 34px "Segoe UI", Arial, sans-serif';
+    ctx.fillText(`${fav.emoji || '⚡'} ${fav.name}`, 60, 92);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '20px "Segoe UI", Arial, sans-serif';
+    ctx.fillText(fav.address ? `${fav.address} · ${dayTitle}` : dayTitle, 60, 128);
+
+    // Queue badge on right
+    const badgeText = fav.mode === 'manual' ? 'Ручний графік' : `Черга ${fav.queue}${fav.offsetMin ? ` (${fav.offsetMin > 0 ? '+' : ''}${fav.offsetMin}хв)` : ''}`;
+    ctx.font = 'bold 24px "Segoe UI", Arial, sans-serif';
+    const bw = ctx.measureText(badgeText).width + 38;
+    drawRoundRect(ctx, W - 60 - bw, 56, bw, 46, 23);
+    ctx.fillStyle = fav.mode === 'manual' ? 'rgba(168, 85, 247, 0.25)' : 'rgba(245, 158, 11, 0.22)';
+    ctx.fill();
+    ctx.fillStyle = fav.mode === 'manual' ? '#d8b4fe' : '#fbbf24';
+    ctx.fillText(badgeText, W - 60 - bw + 19, 87);
+
+    // 24h Timeline Bar (48 half-hour slots)
+    const barX = 60;
+    const barY = 175;
+    const barW = W - 120;
+    const barH = 54;
+    const slotW = (barW - 47 * 2) / 48;
+    for (let i = 0; i < 48; i++) {
+      const sx = barX + i * (slotW + 2);
+      drawRoundRect(ctx, sx, barY, slotW, barH, 4);
+      ctx.fillStyle = slots[i] ? '#ef4444' : '#10b981';
+      ctx.fill();
+    }
+
+    // Hour ticks
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '18px "Segoe UI", Arial, sans-serif';
+    for (let h = 0; h <= 24; h += 3) {
+      const tx = barX + (h / 24) * barW - (h === 24 ? 22 : h === 0 ? 0 : 10);
+      ctx.fillText(String(h).padStart(2, '0'), tx, barY + barH + 26);
+    }
+
+    // Outage Intervals text
+    ctx.fillStyle = '#f1f5f9';
+    ctx.font = 'bold 22px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('Години відключень:', 60, 305);
+
+    const listText = intervals.length ? intervals.map(([s, e]) => `${s}–${e}`).join('   ·   ') : 'Без відключень увесь день ✅';
+    ctx.fillStyle = intervals.length ? '#fca5a5' : '#34d399';
+    ctx.font = 'bold 28px "Segoe UI", Arial, sans-serif';
+    ctx.fillText(listText, 60, 348, W - 120);
+
+    // Totals & Footer
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '20px "Segoe UI", Arial, sans-serif';
+    ctx.fillText(`Без світла: ${formatHoursUk(offMins)}   |   Зі світлом: ${formatHoursUk(onMins)}`, 60, 405);
+
+    ctx.fillStyle = '#64748b';
+    ctx.font = '17px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('⚡ Світло Харків · kartmanxx.github.io/svitlo-kharkiv', 60, 448);
+
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    if (!blob) return;
+    const filename = `svitlo-${fav.mode === 'manual' ? 'manual' : fav.queue}-${state.selectedDay}.png`;
+    const file = new File([blob], filename, { type: 'image/png' });
+
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({ title: `Графік світла — ${fav.name}`, files: [file] });
+        return;
+      } catch {
+        // fallback to download
+      }
+    }
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    showToast(`Картинку збережено: ${filename}`);
+  }
+
+  // ---------- Fact-Based Queue Detector ----------
+  function loadFacts() {
+    try {
+      const raw = localStorage.getItem(STORAGE_FACTS);
+      state.facts = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(state.facts)) state.facts = [];
+    } catch {
+      state.facts = [];
+    }
+  }
+
+  function saveFacts() {
+    localStorage.setItem(STORAGE_FACTS, JSON.stringify(state.facts.slice(-12)));
+  }
+
+  function isQueueOffAt(dateStr, timeStr, queue) {
+    const intervals = getIntervalsFor(dateStr, queue);
+    if (intervals === null) return null;
+    const mins = timeToMin(timeStr);
+    return intervals.some(([s, e]) => mins >= timeToMin(s) && mins < timeToMin(e));
+  }
+
+  function addFact(dateStr, timeStr, isOff) {
+    if (!dateStr || !timeStr) return;
+    state.facts.push({ id: `f-${Date.now()}`, date: dateStr, time: timeStr, isOff });
+    saveFacts();
+    renderDetector();
+    showToast(`Додано факт: ${timeStr} — ${isOff ? 'немає світла' : 'світло є'}`);
+  }
+
+  function renderDetector() {
+    const daySel = $('#fact-day');
+    const factsList = $('#detector-facts-list');
+    const resultsBox = $('#detector-results');
+    const clearBtn = $('#btn-detector-clear');
+    if (!daySel || !state.schedule) return;
+
+    const todayStr = getKyivNow().dateStr;
+    const avail = Object.keys(state.schedule.days || {}).sort().reverse();
+    const prevVal = daySel.value;
+    daySel.innerHTML = avail.map((d) => `<option value="${esc(d)}">${esc(formatDateHuman(d, todayStr))}</option>`).join('');
+    if (prevVal && avail.includes(prevVal)) daySel.value = prevVal;
+    else if (avail.includes(todayStr)) daySel.value = todayStr;
+
+    // Keep only facts whose date exists in schedule.days
+    const validFacts = state.facts.filter((f) => Boolean(state.schedule.days?.[f.date]));
+    clearBtn?.classList.toggle('hidden', validFacts.length === 0);
+
+    if (!validFacts.length) {
+      factsList.innerHTML = '';
+      resultsBox.innerHTML = '<div class="muted" style="font-size:0.84rem">Поки немає спостережень. Натисніть одну з кнопок вище, щоб почати підбір черги.</div>';
+      return;
+    }
+
+    factsList.innerHTML = validFacts
+      .map(
+        (f) => `
+          <span class="fact-chip">
+            ${f.isOff ? '🔴' : '🟢'} ${esc(formatDateHuman(f.date, todayStr))} о ${esc(f.time)} — ${f.isOff ? 'Немає' : 'Є'}
+            <button type="button" data-del-fact="${esc(f.id)}" aria-label="Видалити">✕</button>
+          </span>
+        `
+      )
+      .join('');
+
+    factsList.querySelectorAll('[data-del-fact]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.facts = state.facts.filter((x) => x.id !== btn.dataset.delFact);
+        saveFacts();
+        renderDetector();
+      });
+    });
+
+    const scored = SUBQUEUES.map((sq) => {
+      let matched = 0;
+      for (const f of validFacts) {
+        const actualOff = isQueueOffAt(f.date, f.time, sq);
+        if (actualOff === f.isOff) matched += 1;
+      }
+      return { sq, matched, total: validFacts.length, pct: Math.round((matched / validFacts.length) * 100) };
+    }).sort((a, b) => b.matched - a.matched || a.sq.localeCompare(b.sq));
+
+    const bestMatches = scored.filter((s) => s.matched === scored[0].matched);
+    const perfectCount = scored.filter((s) => s.matched === s.total).length;
+
+    const noteHtml =
+      perfectCount === 0
+        ? '<div class="muted" style="width:100%">⚠️ Жодна черга не збігається на 100% (можливо діє зсув часу ±15–30 хв, ГАВ або ручний режим). Показано найближчі:</div>'
+        : perfectCount <= 2
+        ? `<div style="width:100%;font-size:0.86rem;font-weight:700;color:#34d399">🎯 Знайдено точний збіг! Ваша підчерга: ${bestMatches.map((x) => x.sq).join(' або ')}</div>`
+        : `<div class="muted" style="width:100%">Збігається черг: <strong>${perfectCount}</strong>. Додайте ще 1 факт у інший час дня, щоб звузити до 1–2 підчерг:</div>`;
+
+    resultsBox.innerHTML =
+      noteHtml +
+      bestMatches
+        .map(
+          (m) => `
+            <div class="det-match-card ${m.matched === m.total ? 'perfect' : ''}">
+              <div>
+                <strong>Черга ${m.sq}</strong>
+                <div class="muted" style="font-size:0.76rem">${m.pct}% (${m.matched}/${m.total})</div>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" data-det-add="${m.sq}">⭐ Додати</button>
+            </div>
+          `
+        )
+        .join('');
+
+    resultsBox.querySelectorAll('[data-det-add]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        openFavModal({ emoji: '🏠', name: 'Мій дім', address: '', queue: btn.dataset.detAdd, isNew: true });
+      });
+    });
+  }
+
+  // ---------- Interactive Kharkiv Queue Map (Leaflet) ----------
+  function ensureLeafletMap() {
+    if (state.leafletMap || typeof window.L === 'undefined') return;
+    const el = $('#kharkiv-map');
+    if (!el) return;
+    state.leafletMap = L.map(el, { zoomControl: true }).setView([49.985, 36.245], 11);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 17,
+      attribution: '&copy; OpenStreetMap',
+    }).addTo(state.leafletMap);
+    state.leafletLayerGroup = L.layerGroup().addTo(state.leafletMap);
+  }
+
+  function evaluateZoneStatus(zone) {
+    if (state.mapFilter === 'live') {
+      const top = (zone.queues || []).slice(0, 4);
+      let offWeight = 0;
+      let totalWeight = 0;
+      for (const qObj of top) {
+        const live = computeLiveStatus(qObj.q);
+        totalWeight += qObj.pct || 1;
+        if (live.known && live.isOff) offWeight += qObj.pct || 1;
+      }
+      const ratio = totalWeight ? offWeight / totalWeight : 0;
+      if (ratio >= 0.6) return { status: 'off', color: '#ef4444', label: '🔴 Ймовірно без світла', ratio };
+      if (ratio >= 0.2) return { status: 'mixed', color: '#f97316', label: '🟠 Частково без світла', ratio };
+      return { status: 'on', color: '#10b981', label: '🟢 Ймовірно зі світлом', ratio };
+    }
+
+    // Specific queue filter mode
+    const q = state.mapFilter;
+    const match = (zone.queues || []).find((x) => x.q === q);
+    const inAll = (zone.allQueues || []).includes(q);
+    const live = computeLiveStatus(q);
+    if (!match && !inAll) return { status: 'none', color: '#475569', label: 'Не входить', matchPct: 0 };
+    const pct = match ? match.pct : 5;
+    const color = live.known && live.isOff ? '#ef4444' : '#10b981';
+    const label = live.known && live.isOff ? `🔴 Черга ${q} (зараз БЕЗ світла · ${pct}%)` : `🟢 Черга ${q} (зараз ЗІ світлом · ${pct}%)`;
+    return { status: live.isOff ? 'off' : 'on', color, label, matchPct: pct };
+  }
+
+  function renderMapControls() {
+    const wrap = $('#map-queue-pills');
+    const hint = $('#map-mode-hint');
+    if (!wrap) return;
+
+    const pills = [
+      `<button type="button" class="qq-pill ${state.mapFilter === 'live' ? 'is-added' : ''}" data-map-q="live">⚡ Зараз без світла (усі)</button>`,
+      ...SUBQUEUES.map((sq) => {
+        const live = computeLiveStatus(sq);
+        const dot = live.known ? (live.isOff ? '🔴' : '🟢') : '';
+        return `<button type="button" class="qq-pill ${state.mapFilter === sq ? 'is-added' : ''}" data-map-q="${sq}">${dot} ${sq}</button>`;
+      }),
+    ];
+    wrap.innerHTML = pills.join('');
+
+    wrap.querySelectorAll('[data-map-q]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.mapFilter = btn.dataset.mapQ;
+        renderMapTab();
+      });
+    });
+
+    if (state.mapFilter === 'live') {
+      hint.textContent = 'Режим у реальному часі: райони зафарбовані за тим, які їхні основні черги зараз відключені за ГПВ. Карта орієнтовна.';
+    } else {
+      const live = computeLiveStatus(state.mapFilter);
+      const stText = live.known ? (live.isOff ? 'зараз НЕМАЄ світла' : 'зараз СВІТЛО Є') : 'немає даних';
+      hint.textContent = `Підсвічені райони Харкова та передмістя, де зустрічається черга ${state.mapFilter} (${stText}). Натисніть на коло на карті, щоб побачити вулиці.`;
+    }
+  }
+
+  function renderMapTab() {
+    if (!state.schedule || !state.mapZones.length) return;
+    renderMapControls();
+
+    const listEl = $('#map-zones-list');
+    const countEl = $('#map-zones-count');
+    const visibleZones = [];
+
+    if (state.activeTab === 'map') {
+      ensureLeafletMap();
+      state.leafletLayerGroup?.clearLayers();
+    }
+
+    for (const z of state.mapZones) {
+      const ev = evaluateZoneStatus(z);
+      if (state.mapFilter !== 'live' && ev.status === 'none') continue;
+      visibleZones.push({ z, ev });
+
+      if (state.activeTab === 'map' && state.leafletLayerGroup && typeof window.L !== 'undefined') {
+        const fillOpacity = state.mapFilter === 'live' ? 0.34 : Math.min(0.65, 0.22 + (ev.matchPct || 10) / 100);
+        const circle = L.circle([z.lat, z.lng], {
+          radius: z.radius,
+          color: ev.color,
+          fillColor: ev.color,
+          fillOpacity,
+          weight: 2,
+        }).addTo(state.leafletLayerGroup);
+
+        const topQHtml = (z.queues || [])
+          .slice(0, 4)
+          .map((qObj) => {
+            const lv = computeLiveStatus(qObj.q);
+            return `<strong>${qObj.q}</strong> (${qObj.pct}% ${lv.isOff ? '🔴' : '🟢'})`;
+          })
+          .join(', ');
+        const sampleHtml = (z.samples || []).slice(0, 2).map((s) => `<div style="margin-top:3px;font-size:11px;opacity:0.85">• ${esc(s)}</div>`).join('');
+
+        circle.bindPopup(`
+          <div style="min-width:210px;font-family:Segoe UI,Arial,sans-serif">
+            <div style="font-weight:700;font-size:14px">${esc(z.name)}</div>
+            <div style="font-size:12px;color:#64748b;margin-bottom:5px">${esc(z.area)} · ${z.totalMatches} записів</div>
+            <div style="font-size:12px;margin-bottom:5px">${esc(ev.label)}</div>
+            <div style="font-size:12px">Основні черги: ${topQHtml}</div>
+            ${sampleHtml}
+          </div>
+        `);
+        z._circle = circle;
+      }
+    }
+
+    if (countEl) countEl.textContent = String(visibleZones.length);
+    if (listEl) {
+      listEl.innerHTML = visibleZones
+        .map(({ z, ev }) => {
+          const qPills = (z.queues || [])
+            .slice(0, 5)
+            .map((qObj) => {
+              const lv = computeLiveStatus(qObj.q);
+              return `<span class="zone-q-pill ${lv.isOff ? 'is-off-now' : ''}">${qObj.q} (${qObj.pct}%)</span>`;
+            })
+            .join('');
+          return `
+            <div class="zone-card zone-${ev.status}" data-zone-id="${esc(z.id)}">
+              <div class="zone-card-head">
+                <div>
+                  <strong>${esc(z.name)}</strong>
+                  <div class="muted" style="font-size:0.78rem">${esc(z.area)} · ${z.totalMatches} зб.</div>
+                </div>
+                <span style="font-size:0.78rem;font-weight:700">${esc(ev.label.split(' ')[0])}</span>
+              </div>
+              <div class="zone-queues-row">${qPills}</div>
+            </div>
+          `;
+        })
+        .join('');
+
+      listEl.querySelectorAll('[data-zone-id]').forEach((card) => {
+        card.addEventListener('click', () => {
+          const zone = state.mapZones.find((x) => x.id === card.dataset.zoneId);
+          if (zone && state.leafletMap && zone._circle) {
+            state.leafletMap.setView([zone.lat, zone.lng], 13, { animate: true });
+            zone._circle.openPopup();
+            $('#kharkiv-map')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
+        });
+      });
+    }
+  }
+
   function renderAll() {
     $('#data-updated').textContent = state.schedule?.generatedAt
       ? `Оновлено: ${formatTimestamp(state.schedule.generatedAt)}`
@@ -1112,7 +1617,9 @@
     renderGlobalBanner();
     renderDayBar();
     renderFavorites();
+    renderDetector();
     renderSearch();
+    renderMapTab();
     renderMatrix();
     renderAlerts();
   }
@@ -1526,6 +2033,7 @@
     $('#fav-edit-id').value = isEdit ? item.id : '';
     $('#fav-name').value = item?.name || '';
     $('#fav-address').value = item?.address || '';
+    if ($('#fav-offset')) $('#fav-offset').value = String(item?.offsetMin || 0);
     selectModalEmoji(item?.emoji || (mode === 'manual' ? '🏠' : '⚡'));
     selectModalQueue(item?.queue && SUBQUEUES.includes(item.queue) ? item.queue : '1.1');
 
@@ -1596,7 +2104,7 @@
     const compact = state.favorites.map((f) =>
       f.mode === 'manual'
         ? { e: f.emoji, n: f.name, a: f.address, m: 'manual', ci: f.customIntervals || [] }
-        : { e: f.emoji, n: f.name, a: f.address, q: f.queue }
+        : { e: f.emoji, n: f.name, a: f.address, q: f.queue, ...(f.offsetMin ? { o: f.offsetMin } : {}) }
     );
     const syncUrl = `${base}#fav=${encodeShareData(compact)}`;
     copyOrShare(
@@ -1616,6 +2124,10 @@
     });
     $$('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${tabName}`));
     renderDayBar();
+    if (tabName === 'map') {
+      renderMapTab();
+      setTimeout(() => state.leafletMap?.invalidateSize(), 60);
+    }
   }
 
   function initTheme() {
@@ -1714,12 +2226,15 @@
       const rawName = $('#fav-name').value.trim();
       const name = rawName || (address ? address.slice(0, 40) : (mode === 'manual' ? 'Мій графік' : `Черга ${queue}`));
 
+      const offsetMin = mode === 'queue' ? Number($('#fav-offset')?.value || 0) : 0;
+
       const record = {
         emoji,
         name,
         address,
         mode,
         queue: SUBQUEUES.includes(queue) ? queue : '1.1',
+        offsetMin,
         customIntervals,
       };
 
@@ -1770,6 +2285,28 @@
       state.alertQuery = e.target.value;
       renderAlerts();
     });
+
+    // Fact-based Queue Detector events
+    $('#btn-fact-now-off')?.addEventListener('click', () => {
+      const now = getKyivNow();
+      addFact(now.dateStr, now.timeStr.slice(0, 5), true);
+    });
+    $('#btn-fact-now-on')?.addEventListener('click', () => {
+      const now = getKyivNow();
+      addFact(now.dateStr, now.timeStr.slice(0, 5), false);
+    });
+    $('#btn-fact-add')?.addEventListener('click', () => {
+      const d = $('#fact-day')?.value;
+      const t = $('#fact-time')?.value;
+      const isOff = $('#fact-state')?.value === 'off';
+      addFact(d, t, isOff);
+    });
+    $('#btn-detector-clear')?.addEventListener('click', () => {
+      state.facts = [];
+      saveFacts();
+      renderDetector();
+      showToast('Факти очищено');
+    });
   }
 
   function init() {
@@ -1777,6 +2314,7 @@
     buildQueuePicker();
     buildManualEditor();
     loadFavorites();
+    loadFacts();
     state.notifyEnabled = localStorage.getItem(STORAGE_NOTIFY) === '1' && 'Notification' in window && Notification.permission === 'granted';
     if (state.notifyEnabled) $('#btn-notify').classList.add('active-toggle');
     bindEvents();
