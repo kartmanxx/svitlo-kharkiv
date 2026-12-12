@@ -214,6 +214,14 @@
         <input type="hidden" id="fav-edit-id">
 
         <label class="field">
+          <span>Адреса / вулиця та будинок (необов'язково — підкажемо ймовірну чергу)</span>
+          <input type="text" id="fav-address" maxlength="120" autocomplete="off" placeholder="Наприклад: Полтавський шлях 120, Сумська 45, Пісочин...">
+        </label>
+
+        <!-- Smart Live Queue Suggestion Box -->
+        <div id="addr-suggest-box" class="addr-suggest-box hidden"></div>
+
+        <label class="field">
           <span>Оберіть підчергу (1.1 – 6.2) *</span>
           <div class="queue-picker" id="queue-picker"></div>
           <input type="hidden" id="fav-queue" required value="1.1">
@@ -222,11 +230,6 @@
         <label class="field">
           <span>Назва (необов'язково — якщо порожньо, буде «Черга X.X»)</span>
           <input type="text" id="fav-name" maxlength="40" placeholder="Наприклад: Дім, Робота або залиште порожнім">
-        </label>
-
-        <label class="field">
-          <span>Адреса / вулиця та будинок (необов'язково)</span>
-          <input type="text" id="fav-address" maxlength="120" placeholder="Можна не заповнювати">
         </label>
 
         <label class="field">

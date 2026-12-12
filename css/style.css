@@ -1206,6 +1206,115 @@ a:hover {
   color: #0f172a;
 }
 
+.q-opt.is-suggested {
+  border-color: var(--on);
+  box-shadow: inset 0 0 0 1px var(--on-border);
+}
+
+.q-opt.is-suggested-top {
+  border-color: var(--on);
+  background: var(--on-bg);
+}
+
+.q-opt.active.is-suggested-top,
+.q-opt.active.is-suggested {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #0f172a;
+}
+
+/* Smart Address Queue Suggestion Box inside Modal */
+.addr-suggest-box {
+  background: var(--bg-card);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.82rem;
+}
+
+.addr-suggest-head {
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.addr-suggest-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.addr-suggest-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+}
+
+.addr-suggest-row.rank-1 {
+  background: var(--on-bg);
+  border-color: var(--on-border);
+}
+
+.addr-suggest-info {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.rank-badge {
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.rank-1 .rank-badge {
+  background: var(--on);
+  color: #042f2e;
+}
+
+.addr-suggest-btns {
+  display: flex;
+  gap: 5px;
+}
+
+.suggest-pick-btn {
+  padding: 4px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-card);
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.suggest-pick-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.suggest-pick-btn.picked {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #0f172a;
+}
+
+.modal-card {
+  max-height: 92vh;
+  overflow-y: auto;
+}
+
 .modal-hint {
   font-size: 0.82rem;
 }

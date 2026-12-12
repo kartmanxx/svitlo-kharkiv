@@ -26,6 +26,7 @@
     notifyEnabled: false,
     notifiedKeys: new Set(),
     deferredInstallPrompt: null,
+    modalManualQueuePicked: false,
   };
 
   // ---------- Utilities ----------
@@ -1084,6 +1085,184 @@
     }
   }
 
+  // ---------- Smart Queue Suggestion While Typing Address ----------
+  const STOP_WORDS = new Set([
+    'вул', 'вулиця', 'ул', 'улица', 'пр', 'прт', 'просп', 'проспект',
+    'пров', 'провулок', 'пер', 'переулок', 'вд', 'визд', 'въезд',
+    'бр', 'бульвар', 'буд', 'дом', 'д', 'м', 'г', 'с', 'смт', 'сел',
+    'рн', 'район', 'харкив', 'харьков', 'кв', 'корп', 'корпус', 'шосе', 'майдан', 'пл'
+  ]);
+
+  function computeAddressSuggestions(rawInput) {
+    const trimmed = String(rawInput || '').trim();
+    if (trimmed.length < 3 || !state.addresses.length) return null;
+
+    // Split into street tokens and optional house number token
+    const normFull = normSearch(trimmed);
+    const allTokens = normFull.split(' ').filter(Boolean);
+    const houseTokens = allTokens.filter((t) => /^\d+[а-яa-z]?$/i.test(t));
+    const streetTokens = allTokens.filter((t) => t.length >= 3 && !/^\d+[а-яa-z]?$/i.test(t) && !STOP_WORDS.has(t));
+
+    if (!streetTokens.length) return null;
+
+    // Match entries by all street tokens
+    const streetMatches = state.addresses.filter((e) => streetTokens.every((t) => e._norm.includes(t)));
+    if (!streetMatches.length) {
+      return { found: 0, exactHouse: false, houseQuery: houseTokens[0] || null, ranked: [] };
+    }
+
+    // Check if specific house number also matches any of those street entries
+    let exactHouseMatches = [];
+    if (houseTokens.length) {
+      const houseNum = houseTokens[0];
+      const houseRx = new RegExp(`(?:^|\\s|,|;|№|д\\.?|буд\\.?)\\s*${houseNum.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:$|\\s|,|;|\\/)`, 'i');
+      exactHouseMatches = streetMatches.filter((e) => houseRx.test(e.a));
+    }
+
+    const exactHouse = exactHouseMatches.length > 0;
+    const pool = exactHouse ? exactHouseMatches : streetMatches;
+
+    // Tally queue frequencies (group exact subqueues if official 26-27, or base queue 1..6 if 2024 archive)
+    const buckets = new Map();
+    let totalWeight = 0;
+
+    for (const item of pool) {
+      const isOfficial = item.src === 'official_26_27';
+      const weight = isOfficial ? 3 : 1;
+      const keys = isOfficial ? item.queues : [item.q];
+
+      for (const key of keys) {
+        if (!buckets.has(key)) {
+          buckets.set(key, {
+            key,
+            isExactSubqueue: key.includes('.'),
+            subqueues: key.includes('.') ? [key] : [`${key}.1`, `${key}.2`],
+            count: 0,
+            weight: 0,
+            officialCount: 0,
+            sampleSettlement: item.s,
+          });
+        }
+        const b = buckets.get(key);
+        b.count += 1;
+        b.weight += weight;
+        if (isOfficial) b.officialCount += 1;
+        totalWeight += weight;
+      }
+    }
+
+    const ranked = Array.from(buckets.values())
+      .sort((a, b) => b.weight - a.weight || b.count - a.count)
+      .slice(0, 4)
+      .map((b, idx) => ({
+        ...b,
+        rank: idx + 1,
+        pct: totalWeight ? Math.round((b.weight / totalWeight) * 100) : 0,
+      }));
+
+    return {
+      found: pool.length,
+      totalStreetFound: streetMatches.length,
+      exactHouse,
+      houseQuery: houseTokens[0] || null,
+      ranked,
+    };
+  }
+
+  function highlightSuggestedQueues(ranked) {
+    const topSet = new Set();
+    const otherSet = new Set();
+    if (ranked && ranked.length) {
+      ranked[0].subqueues.forEach((sq) => topSet.add(sq));
+      ranked.slice(1).forEach((r) => r.subqueues.forEach((sq) => otherSet.add(sq)));
+    }
+    $$('#queue-picker .q-opt').forEach((btn) => {
+      const q = btn.dataset.q;
+      btn.classList.toggle('is-suggested-top', topSet.has(q));
+      btn.classList.toggle('is-suggested', !topSet.has(q) && otherSet.has(q));
+    });
+  }
+
+  function updateModalAddressSuggestions(autoSelectTop = true) {
+    const box = $('#addr-suggest-box');
+    const raw = $('#fav-address')?.value || '';
+    const res = computeAddressSuggestions(raw);
+
+    if (!res) {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      highlightSuggestedQueues([]);
+      return;
+    }
+
+    box.classList.remove('hidden');
+    if (res.found === 0 || !res.ranked.length) {
+      highlightSuggestedQueues([]);
+      box.innerHTML = `
+        <div class="addr-suggest-head">
+          🤷 Цієї вулиці немає в локальних PDF-довідниках. Оберіть чергу вручну нижче або
+          <a href="https://www.oblenergo.kharkiv.ua/uk/gaoinfo" target="_blank" rel="noopener">перевірте на сайті Харківобленерго ↗</a>.
+        </div>
+      `;
+      return;
+    }
+
+    // Auto-select most frequent subqueue if user hasn't manually clicked a queue yet
+    if (autoSelectTop && !state.modalManualQueuePicked) {
+      const topQueue = res.ranked[0].subqueues[0];
+      if (SUBQUEUES.includes(topQueue)) {
+        selectModalQueue(topQueue, false);
+      }
+    }
+
+    const currentQ = $('#fav-queue').value;
+    highlightSuggestedQueues(res.ranked);
+
+    const headText = res.exactHouse
+      ? `🎯 <strong>Знайдено збіг із будинком ${esc(res.houseQuery)}</strong> (${res.found} зап.):`
+      : res.houseQuery
+      ? `💡 <strong>Будинку №${esc(res.houseQuery)} у списку немає</strong> — показано найчастіші черги по цій вулиці (${res.totalStreetFound} зап., від найімовірнішої):`
+      : `💡 <strong>Ймовірні черги за цією адресою</strong> (${res.found} зап., від найчастішої до менш частої):`;
+
+    const rankTitles = ['Найчастіша', 'Ймовірна #2', 'Можлива #3', 'Рідша #4'];
+
+    const rowsHtml = res.ranked
+      .map((r, i) => {
+        const label = r.isExactSubqueue ? `Підчерга ${r.key}` : `Черга ${r.key} (${r.key}.1 / ${r.key}.2)`;
+        const srcHint = r.officialCount > 0 ? 'офіц. 26–27' : 'довідка 2024';
+        const btns = r.subqueues
+          .map(
+            (sq) =>
+              `<button type="button" class="suggest-pick-btn ${currentQ === sq ? 'picked' : ''}" data-suggest-q="${sq}">${sq}</button>`
+          )
+          .join('');
+        return `
+          <div class="addr-suggest-row ${i === 0 ? 'rank-1' : ''}">
+            <div class="addr-suggest-info">
+              <span class="rank-badge">${rankTitles[i] || `#${r.rank}`}</span>
+              <strong>${esc(label)}</strong>
+              <span class="muted">${r.pct}% · ${r.count} зб. (${srcHint})</span>
+            </div>
+            <div class="addr-suggest-btns">${btns}</div>
+          </div>
+        `;
+      })
+      .join('');
+
+    box.innerHTML = `
+      <div class="addr-suggest-head">${headText}</div>
+      <div class="addr-suggest-list">${rowsHtml}</div>
+    `;
+
+    box.querySelectorAll('[data-suggest-q]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.modalManualQueuePicked = true;
+        selectModalQueue(btn.dataset.suggestQ, true);
+        updateModalAddressSuggestions(false);
+      });
+    });
+  }
+
   // ---------- Favorites Modal CRUD ----------
   function buildQueuePicker() {
     const picker = $('#queue-picker');
@@ -1091,7 +1270,11 @@
       (sq) => `<button type="button" class="q-opt" data-q="${sq}">${sq}</button>`
     ).join('');
     picker.querySelectorAll('.q-opt').forEach((btn) => {
-      btn.addEventListener('click', () => selectModalQueue(btn.dataset.q));
+      btn.addEventListener('click', () => {
+        state.modalManualQueuePicked = true;
+        selectModalQueue(btn.dataset.q, true);
+        updateModalAddressSuggestions(false);
+      });
     });
   }
 
@@ -1111,6 +1294,7 @@
       return;
     }
 
+    state.modalManualQueuePicked = Boolean(item && item.queue);
     $('#fav-modal-title').textContent = isEdit ? 'Редагувати' : 'Додати чергу або адресу';
     $('#fav-edit-id').value = isEdit ? item.id : '';
     $('#fav-name').value = item?.name || '';
@@ -1119,6 +1303,8 @@
     selectModalQueue(item?.queue && SUBQUEUES.includes(item.queue) ? item.queue : '1.1');
 
     $('#fav-modal').classList.remove('hidden');
+    updateModalAddressSuggestions(false);
+    setTimeout(() => $('#fav-address').focus(), 40);
   }
 
   function closeFavModal() {
@@ -1260,6 +1446,10 @@
     $('#btn-cancel-modal').addEventListener('click', closeFavModal);
     $('#fav-modal').addEventListener('click', (e) => {
       if (e.target.id === 'fav-modal') closeFavModal();
+    });
+    $('#fav-address').addEventListener('input', () => {
+      if (!$('#fav-edit-id').value) state.modalManualQueuePicked = false;
+      updateModalAddressSuggestions(true);
     });
     $$('#emoji-picker .emoji-opt').forEach((btn) =>
       btn.addEventListener('click', () => selectModalEmoji(btn.dataset.emoji))
