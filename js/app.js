@@ -2255,11 +2255,17 @@
         : { e: f.emoji, n: f.name, a: f.address, q: f.queue, ...(f.offsetMin ? { o: f.offsetMin } : {}) }
     );
     const syncUrl = `${base}#fav=${encodeShareData(compact)}`;
-    copyOrShare(
-      'Світло Харків — Мої обрані адреси',
-      `Мої збережені адреси (${compact.length}) у «Світло Харків» — відкрий посилання на телефоні чи ПК:`,
-      syncUrl
-    );
+    try {
+      await navigator.clipboard.writeText(syncUrl);
+      showToast('Посилання скопійовано! Відкрийте на телефоні або в треї: ПКМ → Імпортувати з буфера');
+      return;
+    } catch {
+      copyOrShare(
+        'Світло Харків — Мої обрані адреси',
+        `Мої збережені адреси (${compact.length}) у «Світло Харків»:`,
+        syncUrl
+      );
+    }
   }
 
   // ---------- Theme, Tabs, Notifications & PWA ----------
