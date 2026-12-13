@@ -2243,7 +2243,7 @@
     copyOrShare(`Світло Харків — ${fav.name}`, text, url);
   }
 
-  function shareAllFavoritesUrl() {
+  async function shareAllFavoritesUrl() {
     const base = window.location.origin + window.location.pathname;
     if (!state.favorites.length) {
       copyOrShare('Світло Харків', 'Графіки відключень світла у Харкові та області:', base);
