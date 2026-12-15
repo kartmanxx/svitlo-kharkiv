@@ -301,7 +301,8 @@ function Merge-MirrorSchedule {
         $wc = New-Object System.Net.WebClient
         $wc.Encoding = [System.Text.Encoding]::UTF8
         $wc.Headers.Add('User-Agent', 'SvitloKharkivTray/3.2')
-        $raw = $wc.DownloadString("$MirrorJson?t=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())")
+        $url = $MirrorJson + '?t=' + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        $raw = $wc.DownloadString($url)
         $mirror = $raw | ConvertFrom-Json
         if (-not $mirror.fact -or -not $mirror.fact.data) { return $false }
 
@@ -353,7 +354,8 @@ function Fetch-Schedule {
         $wc = New-Object System.Net.WebClient
         $wc.Encoding = [System.Text.Encoding]::UTF8
         $wc.Headers.Add('User-Agent', 'SvitloKharkivTray/3.2')
-        $raw = $wc.DownloadString("$RemoteJson?t=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())")
+        $url = $RemoteJson + '?t=' + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        $raw = $wc.DownloadString($url)
         $script:Schedule = $raw | ConvertFrom-Json
         $raw | Set-Content -Path $CacheFile -Encoding UTF8
         $loadedRemote = $true
