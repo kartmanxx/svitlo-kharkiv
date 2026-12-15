@@ -24,8 +24,17 @@
     mapMicrodistricts: [],
     mapQuarters: [],
     mapSuburbs: [],
-    mapLayer: 'microdistricts',
+    mapOblastRaions: [],
+    mapOblastTowns: [],
+    mapScope: 'city', // 'city' | 'oblast'
+    mapLayer: 'microdistricts', // city: 'microdistricts' | 'districts' | 'quarters'
+    mapOblastLayer: 'towns', // oblast: 'towns' | 'kharkiv_raion' | 'raions'
+    mapOblastRaionFilter: 'all', // 'all' or raionId ('r_kharkivskyi', etc.)
+    showOblastBorders: true,
+    showAllOblastLabels: false,
     show1562OnMap: true,
+    selectedMapZoneId: null,
+    showAllMapCards: false,
     mapFilter: 'live',
     mapTimeMin: null, // null = live current Kyiv time; integer 0..1410 = scrubbed time
     mapPlayTimer: null,
@@ -638,6 +647,8 @@
         state.mapMicrodistricts = mapJson.microdistricts || [];
         state.mapQuarters = mapJson.quarters || [];
         state.mapSuburbs = mapJson.suburbs || mapJson.zones || [];
+        state.mapOblastRaions = mapJson.oblastRaions || [];
+        state.mapOblastTowns = mapJson.oblastTowns || [];
       }
 
       await tryMergeLiveMirror();
@@ -1642,19 +1653,213 @@
   }
 
   function getActiveMapItems() {
+    if (state.mapScope === 'oblast') {
+      if (state.mapOblastLayer === 'raions' && state.mapOblastRaions.length) {
+        return state.mapOblastRaions;
+      }
+      const allTowns = state.mapOblastTowns || [];
+      if (state.mapOblastLayer === 'kharkiv_raion') {
+        return allTowns.filter((t) => t.raionId === 'r_kharkivskyi');
+      }
+      if (state.mapOblastRaionFilter && state.mapOblastRaionFilter !== 'all') {
+        return allTowns.filter((t) => t.raionId === state.mapOblastRaionFilter);
+      }
+      return allTowns;
+    }
     if (state.mapLayer === 'districts' && state.mapDistricts.length) return state.mapDistricts;
     if (state.mapLayer === 'quarters' && state.mapQuarters.length) return state.mapQuarters;
-    if (state.mapLayer === 'suburbs' && state.mapSuburbs.length) return state.mapSuburbs;
     return state.mapMicrodistricts.length ? state.mapMicrodistricts : state.mapDistricts;
   }
 
-  function renderMapTab() {
+  function renderOblastRaionFilterRow() {
+    const row = $('#map-oblast-raion-row');
+    if (!row) return;
+    const showRow = state.mapScope === 'oblast' && state.mapOblastLayer === 'towns' && state.mapOblastRaions.length > 0;
+    row.classList.toggle('hidden', !showRow);
+    if (!showRow) return;
+
+    const counts = new Map();
+    for (const t of state.mapOblastTowns) {
+      counts.set(t.raionId, (counts.get(t.raionId) || 0) + 1);
+    }
+
+    const chips = [
+      `<button type="button" class="raion-chip ${state.mapOblastRaionFilter === 'all' ? 'active' : ''}" data-raion-filter="all">🌍 Уся область (${state.mapOblastTowns.length})</button>`,
+      ...state.mapOblastRaions.map((r) => {
+        const isKh = r.id === 'r_kharkivskyi';
+        const cnt = counts.get(r.id) || 0;
+        const active = state.mapOblastRaionFilter === r.id;
+        return `<button type="button" class="raion-chip ${isKh ? 'is-kharkiv' : ''} ${active ? 'active' : ''}" data-raion-filter="${esc(r.id)}">${isKh ? '🔵 ' : ''}${esc(r.short || r.name)} (${cnt})</button>`;
+      }),
+    ];
+    row.innerHTML = chips.join('');
+    row.querySelectorAll('[data-raion-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.mapOblastRaionFilter = btn.dataset.raionFilter;
+        state.selectedMapZoneId = null;
+        renderMapTab(true);
+      });
+    });
+  }
+
+  function fitMapForCurrentView() {
+    if (!state.leafletMap || typeof window.L === 'undefined') return;
+    if (state.mapScope === 'city') {
+      state.leafletMap.setView([49.985, 36.245], 11, { animate: true });
+      return;
+    }
+    const targetRaionId =
+      state.mapOblastLayer === 'kharkiv_raion'
+        ? 'r_kharkivskyi'
+        : state.mapOblastLayer === 'towns' && state.mapOblastRaionFilter !== 'all'
+        ? state.mapOblastRaionFilter
+        : null;
+    if (targetRaionId) {
+      const rObj = state.mapOblastRaions.find((r) => r.id === targetRaionId);
+      if (rObj && Array.isArray(rObj.polygons) && rObj.polygons.length) {
+        const bounds = L.polygon(rObj.polygons).getBounds();
+        state.leafletMap.fitBounds(bounds, { padding: [24, 24], maxZoom: 11, animate: true });
+        return;
+      }
+    }
+    if (state.mapOblastRaions.length) {
+      const allPts = [];
+      for (const r of state.mapOblastRaions) {
+        for (const ring of r.polygons || []) {
+          for (const pt of ring) allPts.push(pt);
+        }
+      }
+      if (allPts.length) {
+        state.leafletMap.fitBounds(L.latLngBounds(allPts), { padding: [18, 18], maxZoom: 9, animate: true });
+        return;
+      }
+    }
+    state.leafletMap.setView([49.62, 36.45], 8, { animate: true });
+  }
+
+  function renderSelectedZoneCard(visibleZones, ctx) {
+    const cardHost = $('#map-selected-zone-card');
+    const selectEl = $('#map-zone-select');
+    if (!cardHost || !selectEl) return;
+
+    if (!visibleZones.length) {
+      selectEl.innerHTML = '<option value="">Немає зон за цим фільтром</option>';
+      cardHost.innerHTML = '';
+      return;
+    }
+
+    // Keep currently selected zone if still present, otherwise pick first
+    const validIds = new Set(visibleZones.map(({ z }) => z.id));
+    if (!state.selectedMapZoneId || !validIds.has(state.selectedMapZoneId)) {
+      state.selectedMapZoneId = visibleZones[0].z.id;
+    }
+
+    // Build dropdown (grouped by raion in Oblast towns mode)
+    const isOblastTowns = state.mapScope === 'oblast' && state.mapOblastLayer !== 'raions';
+    if (isOblastTowns) {
+      const byRaion = new Map();
+      for (const item of visibleZones) {
+        const rName = item.z.raionName || 'Харківська область';
+        if (!byRaion.has(rName)) byRaion.set(rName, []);
+        byRaion.get(rName).push(item);
+      }
+      selectEl.innerHTML = Array.from(byRaion.entries())
+        .map(([rName, items]) => {
+          const opts = items
+            .map(({ z, ev }) => `<option value="${esc(z.id)}" ${z.id === state.selectedMapZoneId ? 'selected' : ''}>${esc(z.name)} · ${ev.lightPct}% 💡</option>`)
+            .join('');
+          return `<optgroup label="${esc(rName)}">${opts}</optgroup>`;
+        })
+        .join('');
+    } else {
+      selectEl.innerHTML = visibleZones
+        .map(({ z, ev }) => `<option value="${esc(z.id)}" ${z.id === state.selectedMapZoneId ? 'selected' : ''}>${esc(z.name)} · ${ev.lightPct}% 💡</option>`)
+        .join('');
+    }
+
+    const picked = visibleZones.find(({ z }) => z.id === state.selectedMapZoneId) || visibleZones[0];
+    if (!picked || state.showAllMapCards) {
+      cardHost.innerHTML = '';
+      return;
+    }
+
+    const { z, ev } = picked;
+    const barColor = ev.lightPct >= 68 ? '#10b981' : ev.lightPct > 35 ? '#f97316' : '#ef4444';
+    const qPills = (z.queues || [])
+      .slice(0, 6)
+      .map((qObj) => {
+        const isOff = isQueueOffAtMin(ctx.dateStr, ctx.evalMin, qObj.q);
+        return `<span class="zone-q-pill ${isOff ? 'is-off-now' : ''}">${isOff ? '🔴' : '🟢'} ${qObj.q} (${qObj.pct}%)</span>`;
+      })
+      .join('');
+    const topQ = z.queues?.[0]?.q || null;
+    const samplesHtml = (z.samples || []).length
+      ? `<div class="selected-zone-samples">${z.samples.slice(0, 3).map((s) => `<div>• ${esc(s)}</div>`).join('')}</div>`
+      : z.isEstimated
+      ? `<div class="muted" style="font-size:0.78rem">ℹ️ Черги оцінено за громадою/районом — точну чергу вашого будинку перевірте на Alerts.Energy або oblenergo.kharkiv.ua.</div>`
+      : '';
+    const alertsLinkHtml = z.alertsUrl
+      ? `<a href="${esc(z.alertsUrl)}" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">🌐 Alerts.Energy ↗</a>
+         <a href="https://alerts.energy/find-queue" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">🔎 Перевірити вулицю ↗</a>`
+      : '';
+
+    cardHost.innerHTML = `
+      <div class="selected-zone-card zone-${ev.status}">
+        <div class="zone-card-head">
+          <div>
+            <strong style="font-size:1.02rem">${esc(z.name)}</strong>
+            <div class="muted" style="font-size:0.8rem">${esc(z.area)}${z.totalMatches ? ` · ${z.totalMatches} записів у довіднику` : ''}</div>
+          </div>
+          <span style="font-size:0.95rem;font-weight:800;color:${barColor}">${ev.lightPct}% 💡</span>
+        </div>
+        <div class="zone-light-bar"><div class="zone-light-fill" style="width:${ev.lightPct}%;background:${barColor}"></div></div>
+        <div class="zone-queues-row">${qPills}</div>
+        ${samplesHtml}
+        <div class="selected-zone-actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-focus-selected-zone">🎯 Показати на карті</button>
+          ${topQ ? `<button type="button" class="btn btn-primary btn-sm" id="btn-add-selected-zone-q" data-q="${esc(topQ)}">⭐ Додати чергу ${esc(topQ)}</button>` : ''}
+          ${alertsLinkHtml}
+        </div>
+      </div>
+    `;
+
+    $('#btn-focus-selected-zone')?.addEventListener('click', () => {
+      if (state.leafletMap && z._layer) {
+        if (z._layer.getBounds) {
+          state.leafletMap.fitBounds(z._layer.getBounds(), { padding: [30, 30], maxZoom: 13 });
+        } else {
+          state.leafletMap.setView([z.lat, z.lng], 12, { animate: true });
+        }
+        z._layer.openPopup();
+        $('#kharkiv-map')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    });
+
+    $('#btn-add-selected-zone-q')?.addEventListener('click', () => {
+      openFavModal({ emoji: '📍', name: z.short || z.name, address: z.name, queue: topQ, isNew: true });
+    });
+  }
+
+  function renderMapTab(autoFit = false) {
     const activeItems = getActiveMapItems();
     if (!state.schedule || !activeItems.length) return;
     renderMapControls();
 
     const ctx = getMapEvalContext();
+    const isOblast = state.mapScope === 'oblast';
+    const isOblastTowns = isOblast && state.mapOblastLayer !== 'raions';
+
+    // Toggle scope & layer UI controls
+    $$('[data-map-scope]').forEach((b) => b.classList.toggle('active', b.dataset.mapScope === state.mapScope));
+    $('#map-city-layers')?.classList.toggle('hidden', isOblast);
+    $('#map-oblast-layers')?.classList.toggle('hidden', !isOblast);
+    $('#btn-toggle-1562')?.classList.toggle('hidden', isOblast);
+    $('#wrap-oblast-borders')?.classList.toggle('hidden', !isOblastTowns);
+    $('#wrap-oblast-labels')?.classList.toggle('hidden', !isOblastTowns);
+
     $$('[data-map-layer]').forEach((b) => b.classList.toggle('active', b.dataset.mapLayer === state.mapLayer));
+    $$('[data-oblast-layer]').forEach((b) => b.classList.toggle('active', b.dataset.oblastLayer === state.mapOblastLayer));
+    renderOblastRaionFilterRow();
 
     const o1562 = state.schedule?.emergency?.outages1562 || [];
     const cnt1562El = $('#map-1562-cnt');
@@ -1669,6 +1874,30 @@
     if (state.activeTab === 'map') {
       ensureLeafletMap();
       state.leafletLayerGroup?.clearLayers();
+
+      // In Oblast Towns mode, draw 7 raion boundaries underneath in distinct colors (Kharkiv Raion highlighted!)
+      if (isOblastTowns && state.showOblastBorders && state.leafletLayerGroup && typeof window.L !== 'undefined') {
+        const activeRaionId =
+          state.mapOblastLayer === 'kharkiv_raion'
+            ? 'r_kharkivskyi'
+            : state.mapOblastRaionFilter !== 'all'
+            ? state.mapOblastRaionFilter
+            : null;
+        for (const r of state.mapOblastRaions) {
+          if (!Array.isArray(r.polygons) || !r.polygons.length) continue;
+          const isKh = r.id === 'r_kharkivskyi';
+          const isFocused = activeRaionId === r.id;
+          const isDimmed = activeRaionId && !isFocused;
+          L.polygon(r.polygons, {
+            color: isKh ? '#38bdf8' : isFocused ? '#a78bfa' : '#818cf8',
+            fillColor: isKh ? '#0ea5e9' : '#6366f1',
+            fillOpacity: isDimmed ? 0.015 : isKh ? 0.08 : isFocused ? 0.09 : 0.035,
+            weight: isFocused ? 2.8 : isKh ? 2.2 : 1.4,
+            dashArray: isKh || isFocused ? null : '5 5',
+            interactive: false,
+          }).addTo(state.leafletLayerGroup);
+        }
+      }
     }
 
     let sumLight = 0;
@@ -1693,13 +1922,17 @@
           })
           .join(', ');
         const sampleHtml = (z.samples || []).slice(0, 2).map((s) => `<div style="margin-top:3px;font-size:11px;opacity:0.85">• ${esc(s)}</div>`).join('');
+        const alertsLinkPopup = z.alertsUrl
+          ? `<div style="margin-top:6px"><a href="${esc(z.alertsUrl)}" target="_blank" rel="noopener">Alerts.Energy ↗</a> · <a href="https://alerts.energy/find-queue" target="_blank" rel="noopener">Пошук адреси ↗</a></div>`
+          : '';
         const popupHtml = `
           <div style="min-width:225px;font-family:Segoe UI,Arial,sans-serif">
             <div style="font-weight:700;font-size:14px">${esc(z.name)}</div>
-            <div style="font-size:11.5px;opacity:0.78;margin-bottom:5px">${esc(z.area)} · ${z.totalMatches} записів</div>
+            <div style="font-size:11.5px;opacity:0.78;margin-bottom:5px">${esc(z.area)}${z.totalMatches ? ` · ${z.totalMatches} записів` : ''}</div>
             <div style="font-size:12px;margin-bottom:5px;font-weight:600">${esc(ev.label)}</div>
             <div style="font-size:12px">Основні черги: ${topQHtml}</div>
             ${sampleHtml}
+            ${alertsLinkPopup}
           </div>
         `;
 
@@ -1708,13 +1941,13 @@
           const fillOpacity = !isMatch
             ? 0.06
             : state.mapFilter === 'live'
-            ? (state.mapLayer === 'quarters' ? 0.45 : 0.34)
+            ? (state.mapScope === 'city' && state.mapLayer === 'quarters' ? 0.45 : 0.34)
             : Math.min(0.68, 0.22 + (ev.matchPct || 10) / 100);
           layer = L.polygon(z.polygons, {
             color: isMatch ? ev.color : '#475569',
             fillColor: isMatch ? ev.color : '#334155',
             fillOpacity,
-            weight: state.mapLayer === 'districts' ? 2.4 : 1.7,
+            weight: (state.mapScope === 'city' && state.mapLayer === 'districts') || (isOblast && state.mapOblastLayer === 'raions') ? 2.4 : 1.7,
           }).addTo(state.leafletLayerGroup);
 
           const shortLabel = z.short || z.name
@@ -1728,49 +1961,56 @@
             ? ` (${ev.matchPct}%)`
             : '';
 
-          const showPermanent = state.mapLayer === 'districts' || state.mapLayer === 'microdistricts';
+          const showPermanent = isOblast || state.mapLayer === 'districts' || state.mapLayer === 'microdistricts';
           layer.bindTooltip(`${shortLabel}${suffix}`, {
             permanent: showPermanent,
             direction: 'center',
-            className: state.mapLayer === 'districts' ? 'district-label-tooltip' : 'micro-label-tooltip',
+            className: (state.mapScope === 'city' && state.mapLayer === 'districts') || isOblast ? 'district-label-tooltip' : 'micro-label-tooltip',
           });
         } else if (isMatch) {
-          const haloRadius = Math.min(1800, Math.round((z.radius || 1600) * 0.65));
+          // Oblast settlement / town marker
+          const isSingleRaion = state.mapOblastLayer === 'kharkiv_raion' || state.mapOblastRaionFilter !== 'all';
+          const haloRadius = isSingleRaion ? 1700 : z.major ? 3200 : 1900;
           L.circle([z.lat, z.lng], {
             radius: haloRadius,
             color: ev.color,
             fillColor: ev.color,
-            fillOpacity: 0.22,
-            weight: 1.5,
+            fillOpacity: 0.20,
+            weight: 1.3,
             interactive: false,
           }).addTo(state.leafletLayerGroup);
 
           layer = L.circleMarker([z.lat, z.lng], {
-            radius: 10,
+            radius: z.major ? 8 : 6,
             color: '#ffffff',
             fillColor: ev.color,
-            fillOpacity: 0.94,
+            fillOpacity: 0.95,
             weight: 2,
           }).addTo(state.leafletLayerGroup);
 
-          layer.bindTooltip(`${z.name} · ${ev.lightPct}%`, {
-            permanent: true,
+          const townShort = z.short || z.name;
+          const showTownPermanent = state.showAllOblastLabels || Boolean(z.major);
+          layer.bindTooltip(`${townShort} · ${ev.lightPct}%`, {
+            permanent: showTownPermanent,
             direction: 'top',
-            offset: [0, -10],
-            className: 'district-label-tooltip',
+            offset: [0, -8],
+            className: 'oblast-town-tooltip',
           });
         }
 
         if (layer) {
           layer.bindPopup(popupHtml);
+          layer.on('click', () => {
+            state.selectedMapZoneId = z.id;
+            renderSelectedZoneCard(visibleZones, ctx);
+          });
           z._layer = layer;
         }
       }
     }
 
-    // Overlay live 1562 Kharkivoblenergo repair/emergency pins on map!
-    if (state.activeTab === 'map' && state.show1562OnMap && o1562.length && state.leafletLayerGroup && typeof window.L !== 'undefined') {
-      // Group nearby 1562 notices by coordinate so markers don't stack invisibly
+    // Overlay live 1562 Kharkivoblenergo repair/emergency pins in City mode
+    if (!isOblast && state.activeTab === 'map' && state.show1562OnMap && o1562.length && state.leafletLayerGroup && typeof window.L !== 'undefined') {
       const byCoord = new Map();
       for (const o of o1562) {
         const key = `${o.lat},${o.lng}`;
@@ -1807,54 +2047,68 @@
       }
     }
 
+    if (autoFit && state.activeTab === 'map') {
+      fitMapForCurrentView();
+    }
+
     if (meterEl) {
       const avg = cntLight ? Math.round(sumLight / cntLight) : 0;
       const emoji = avg >= 65 ? '🟢' : avg >= 35 ? '🟠' : '🔴';
-      meterEl.textContent = `${emoji} Зі світлом по карті: ~${avg}%`;
+      meterEl.textContent = `${emoji} Зі світлом: ~${avg}%`;
     }
 
     if (countEl) countEl.textContent = String(visibleZones.length);
-    if (listEl) {
-      listEl.innerHTML = visibleZones
-        .map(({ z, ev }) => {
-          const qPills = (z.queues || [])
-            .slice(0, 5)
-            .map((qObj) => {
-              const isOff = isQueueOffAtMin(ctx.dateStr, ctx.evalMin, qObj.q);
-              return `<span class="zone-q-pill ${isOff ? 'is-off-now' : ''}">${qObj.q} (${qObj.pct}%)</span>`;
-            })
-            .join('');
-          const barColor = ev.lightPct >= 68 ? '#10b981' : ev.lightPct > 35 ? '#f97316' : '#ef4444';
-          return `
-            <div class="zone-card zone-${ev.status}" data-zone-id="${esc(z.id)}">
-              <div class="zone-card-head">
-                <div>
-                  <strong>${esc(z.name)}</strong>
-                  <div class="muted" style="font-size:0.78rem">${esc(z.area)} · ${z.totalMatches} зб.</div>
-                </div>
-                <span style="font-size:0.8rem;font-weight:800;color:${barColor}">${ev.lightPct}% 💡</span>
-              </div>
-              <div class="zone-light-bar"><div class="zone-light-fill" style="width:${ev.lightPct}%;background:${barColor}"></div></div>
-              <div class="zone-queues-row">${qPills}</div>
-            </div>
-          `;
-        })
-        .join('');
+    renderSelectedZoneCard(visibleZones, ctx);
 
-      listEl.querySelectorAll('[data-zone-id]').forEach((card) => {
-        card.addEventListener('click', () => {
-          const zone = activeItems.find((x) => x.id === card.dataset.zoneId);
-          if (zone && state.leafletMap && zone._layer) {
-            if (zone._layer.getBounds) {
-              state.leafletMap.fitBounds(zone._layer.getBounds(), { padding: [30, 30], maxZoom: 13 });
-            } else {
-              state.leafletMap.setView([zone.lat, zone.lng], 13, { animate: true });
+    if (listEl) {
+      listEl.classList.toggle('hidden', !state.showAllMapCards);
+      if (state.showAllMapCards) {
+        listEl.innerHTML = visibleZones
+          .map(({ z, ev }) => {
+            const qPills = (z.queues || [])
+              .slice(0, 5)
+              .map((qObj) => {
+                const isOff = isQueueOffAtMin(ctx.dateStr, ctx.evalMin, qObj.q);
+                return `<span class="zone-q-pill ${isOff ? 'is-off-now' : ''}">${qObj.q} (${qObj.pct}%)</span>`;
+              })
+              .join('');
+            const barColor = ev.lightPct >= 68 ? '#10b981' : ev.lightPct > 35 ? '#f97316' : '#ef4444';
+            return `
+              <div class="zone-card zone-${ev.status}" data-zone-id="${esc(z.id)}">
+                <div class="zone-card-head">
+                  <div>
+                    <strong>${esc(z.name)}</strong>
+                    <div class="muted" style="font-size:0.78rem">${esc(z.area)}${z.totalMatches ? ` · ${z.totalMatches} зб.` : ''}</div>
+                  </div>
+                  <span style="font-size:0.8rem;font-weight:800;color:${barColor}">${ev.lightPct}% 💡</span>
+                </div>
+                <div class="zone-light-bar"><div class="zone-light-fill" style="width:${ev.lightPct}%;background:${barColor}"></div></div>
+                <div class="zone-queues-row">${qPills}</div>
+              </div>
+            `;
+          })
+          .join('');
+
+        listEl.querySelectorAll('[data-zone-id]').forEach((card) => {
+          card.addEventListener('click', () => {
+            const zone = activeItems.find((x) => x.id === card.dataset.zoneId);
+            if (zone) {
+              state.selectedMapZoneId = zone.id;
+              if (state.leafletMap && zone._layer) {
+                if (zone._layer.getBounds) {
+                  state.leafletMap.fitBounds(zone._layer.getBounds(), { padding: [30, 30], maxZoom: 13 });
+                } else {
+                  state.leafletMap.setView([zone.lat, zone.lng], 12, { animate: true });
+                }
+                zone._layer.openPopup();
+                $('#kharkiv-map')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              }
             }
-            zone._layer.openPopup();
-            $('#kharkiv-map')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          }
+          });
         });
-      });
+      } else {
+        listEl.innerHTML = '';
+      }
     }
   }
 
@@ -2571,16 +2825,70 @@
       renderAlerts();
     });
 
-    // Map layer switcher (34 microdistricts / 9 districts / 40 OSM quarters / suburbs)
+    // Map scope toggle (City Kharkiv <-> Kharkiv Oblast)
+    $$('[data-map-scope]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.mapScope = btn.dataset.mapScope;
+        state.selectedMapZoneId = null;
+        renderMapTab(true);
+      });
+    });
+
+    // City map layer switcher (34 microdistricts / 9 districts / 40 OSM quarters)
     $$('[data-map-layer]').forEach((btn) => {
       btn.addEventListener('click', () => {
         state.mapLayer = btn.dataset.mapLayer;
-        renderMapTab();
+        state.selectedMapZoneId = null;
+        renderMapTab(false);
       });
+    });
+
+    // Oblast map layer switcher (towns / kharkiv_raion / 7 raions)
+    $$('[data-oblast-layer]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.mapOblastLayer = btn.dataset.oblastLayer;
+        if (state.mapOblastLayer === 'towns') state.mapOblastRaionFilter = 'all';
+        state.selectedMapZoneId = null;
+        renderMapTab(true);
+      });
+    });
+
+    $('#chk-oblast-borders')?.addEventListener('change', (e) => {
+      state.showOblastBorders = e.target.checked;
+      renderMapTab(false);
+    });
+    $('#chk-oblast-labels')?.addEventListener('change', (e) => {
+      state.showAllOblastLabels = e.target.checked;
+      renderMapTab(false);
     });
     $('#btn-toggle-1562')?.addEventListener('click', () => {
       state.show1562OnMap = !state.show1562OnMap;
-      renderMapTab();
+      renderMapTab(false);
+    });
+
+    // Compact zone picker dropdown & show-all checkbox under the map
+    $('#map-zone-select')?.addEventListener('change', (e) => {
+      const id = e.target.value;
+      if (!id) return;
+      state.selectedMapZoneId = id;
+      const activeItems = getActiveMapItems();
+      const zone = activeItems.find((x) => x.id === id);
+      const visibleZones = activeItems
+        .map((z) => ({ z, ev: evaluateZoneStatus(z) }))
+        .filter(({ ev }) => state.mapFilter === 'live' || ev.status !== 'none');
+      renderSelectedZoneCard(visibleZones, getMapEvalContext());
+      if (zone && state.leafletMap && zone._layer) {
+        if (zone._layer.getBounds) {
+          state.leafletMap.fitBounds(zone._layer.getBounds(), { padding: [30, 30], maxZoom: 13 });
+        } else {
+          state.leafletMap.setView([zone.lat, zone.lng], 12, { animate: true });
+        }
+        zone._layer.openPopup();
+      }
+    });
+    $('#chk-map-show-all')?.addEventListener('change', (e) => {
+      state.showAllMapCards = e.target.checked;
+      renderMapTab(false);
     });
 
     // Map 24h time scrubber & timelapse controls

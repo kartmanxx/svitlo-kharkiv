@@ -146,6 +146,9 @@
             <a href="https://www.oblenergo.kharkiv.ua/uk/gaoinfo" target="_blank" rel="noopener" class="btn btn-primary">
               🌐 Перевірити вулицю й будинок на oblenergo.kharkiv.ua ↗
             </a>
+            <a href="https://alerts.energy/find-queue" target="_blank" rel="noopener" class="btn btn-secondary">
+              ⚡ Пошук черги по Харківській області (Alerts.Energy) ↗
+            </a>
             <a href="https://t.me/Kharkiv1562Bot" target="_blank" rel="noopener" class="btn btn-secondary">
               🏙️ Бот 1562 Харків (за адресою) ↗
             </a>
@@ -183,12 +186,12 @@
         <div id="search-results" class="search-results"></div>
       </section>
 
-      <!-- TAB 2.5: KHARKIV INTERACTIVE MAP BY QUEUE -->
+      <!-- TAB 2.5: KHARKIV & OBLAST INTERACTIVE MAP BY QUEUE -->
       <section id="tab-map" class="tab-panel">
         <div class="section-header">
           <div>
-            <h2>🗺️ Інтерактивна карта Харкова за чергами</h2>
-            <p class="muted">Крутіть повзунок часу (00:00–24:00) або перемикайте черги, щоб бачити, в яких районах Харкова є світло зараз чи за пару годин.</p>
+            <h2>🗺️ Інтерактивна карта Харкова та області за чергами</h2>
+            <p class="muted">Перемикайте «Харків / Область», крутіть повзунок часу (00:00–24:00) або обирайте конкретний район чи населений пункт.</p>
           </div>
           <div class="legend">
             <span class="legend-item"><i class="swatch swatch-off"></i> Переважно без світла</span>
@@ -198,18 +201,39 @@
         </div>
 
         <div class="map-controls-bar">
-          <div class="map-layer-row">
-            <div class="map-layer-switcher" role="tablist" aria-label="Рівень карти">
+          <!-- Scope Toggle Switch: City Kharkiv <-> Kharkiv Oblast -->
+          <div class="map-scope-row">
+            <div class="map-scope-toggle" role="tablist" aria-label="Масштаб карти">
+              <button type="button" class="scope-btn active" data-map-scope="city">🏙️ Місто Харків</button>
+              <button type="button" class="scope-btn" data-map-scope="oblast">🌍 Харківська область</button>
+            </div>
+
+            <div class="map-layer-switcher" id="map-city-layers" role="tablist" aria-label="Рівень карти міста">
               <button type="button" class="day-chip active" data-map-layer="microdistricts">🏘️ 34 мікрорайони</button>
               <button type="button" class="day-chip" data-map-layer="districts">🏛️ 9 районів</button>
               <button type="button" class="day-chip" data-map-layer="quarters">🧱 Квартали (OSM)</button>
-              <button type="button" class="day-chip" data-map-layer="suburbs">🌿 Передмістя</button>
             </div>
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+
+            <div class="map-layer-switcher hidden" id="map-oblast-layers" role="tablist" aria-label="Рівень карти області">
+              <button type="button" class="day-chip active" data-oblast-layer="towns">🏘️ Міста та НП</button>
+              <button type="button" class="day-chip" data-oblast-layer="kharkiv_raion">🔵 Харківський р-н (НП)</button>
+              <button type="button" class="day-chip" data-oblast-layer="raions">🏛️ 7 районів області</button>
+            </div>
+
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto">
               <button type="button" id="btn-toggle-1562" class="mini-btn active-mini" title="Показати на карті планові та аварійні роботи 1562 по Харківобленерго">🛠️ 1562 (<span id="map-1562-cnt">0</span>)</button>
+              <label class="map-check-label hidden" id="wrap-oblast-borders" title="Показати контури 7 районів області іншим кольором під населеними пунктами">
+                <input type="checkbox" id="chk-oblast-borders" checked> Контури районів
+              </label>
+              <label class="map-check-label hidden" id="wrap-oblast-labels" title="Показати назви всіх населених пунктів на карті">
+                <input type="checkbox" id="chk-oblast-labels"> Всі підписи
+              </label>
               <div id="map-city-meter" class="map-city-meter"></div>
             </div>
           </div>
+
+          <!-- Oblast Raion Filter Pills (shown in Oblast towns mode) -->
+          <div id="map-oblast-raion-row" class="map-oblast-raion-row hidden"></div>
 
           <!-- 24h Time Scrubber & Timelapse Animation -->
           <div class="map-time-scrubber">
@@ -238,8 +262,19 @@
           <div id="kharkiv-map" class="kharkiv-map"></div>
         </div>
 
-        <h3 class="sub-heading" style="margin-top:16px">Райони та зони (<span id="map-zones-count">0</span>)</h3>
-        <div id="map-zones-list" class="map-zones-grid"></div>
+        <!-- Compact Zone Picker under the Map (no wall of 40 cards by default!) -->
+        <div class="map-picker-bar">
+          <div class="map-picker-left">
+            <label for="map-zone-select" class="map-picker-label">📍 Обрати район / НП:</label>
+            <select id="map-zone-select" class="map-zone-select"></select>
+          </div>
+          <label class="map-check-label">
+            <input type="checkbox" id="chk-map-show-all"> Показати всі списком (<span id="map-zones-count">0</span>)
+          </label>
+        </div>
+
+        <div id="map-selected-zone-card"></div>
+        <div id="map-zones-list" class="map-zones-grid hidden"></div>
       </section>
 
       <!-- TAB 3: ALL 12 SUBQUEUES MATRIX -->

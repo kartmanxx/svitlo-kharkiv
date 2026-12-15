@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 ADDR_PATH = ROOT / "data" / "addresses.json"
 GEOM_PATH = ROOT / "data" / "kharkiv_districts_geom.json"
 OSM_MICROS_PATH = ROOT / "data" / "kharkiv_micros_osm.json"
+OBLAST_RAIONS_PATH = ROOT / "data" / "kharkiv_oblast_raions_osm.json"
 OUT_PATH = ROOT / "data" / "map_zones.json"
 
 
@@ -151,7 +152,150 @@ MICRODISTRICTS = [
     {"id": "m_zaliutyne", "district": "kholodnohirskyi", "name": "Залютине / Лиса Гора", "short": "Залютине", "lat": 49.9920, "lng": 36.1480, "keywords": ["залютин", "волонтерськ", "соціалістич", "пермськ", "григорів", "полтавськ"]},
 ]
 
-# 6 major nearby suburbs
+# 7 official administrative raions of Kharkiv Oblast (real OSM polygons)
+OBLAST_RAIONS = [
+    {
+        "id": "r_kharkivskyi",
+        "osmName": "Харківський район",
+        "name": "Харківський район",
+        "short": "Харківський р-н",
+        "alertsSlug": "harkivskij-rayon",
+        "subtitle": "Ч. Лозова, Мала Данилівка, Дергачі, Циркуни, Солоницівка, Пісочин, Люботин, Мерефа, Високий, Безлюдівка, Н. Водолага",
+        "keywords": ["харківськ", "дергач", "мала данил", "м.данил", "солониців", "пісочин", "люботин", "мереф", "високий", "покотилів", "безлюдів", "васищев", "південне", "буди", "водолаг", "роган", "вільшан", "коротич", "докучаєв"],
+    },
+    {
+        "id": "r_chuhuivskyi",
+        "osmName": "Чугуївський район",
+        "name": "Чугуївський район",
+        "short": "Чугуївський р-н",
+        "alertsSlug": "chuguyivskij-rayon",
+        "subtitle": "Чугуїв, Зміїв, Слобожанське, Есхар, Кочеток, Новопокровка, Малинівка, Старий Салтів, Печеніги, Вовчанськ",
+        "keywords": ["чугуїв", "чугуев", "зміїв", "слобожанськ", "есхар", "кочеток", "новопокров", "малинівк", "вовчанськ", "введенк", "коробов", "коропов", "геївк", "лиман"],
+    },
+    {
+        "id": "r_bohodukhivskyi",
+        "osmName": "Богодухівський район",
+        "name": "Богодухівський район",
+        "short": "Богодухівський р-н",
+        "alertsSlug": "bogoduhivskij-rayon",
+        "subtitle": "Богодухів, Валки, Золочів, Краснокутськ, Коломак, Ков'яги",
+        "keywords": ["богодух", "валк", "золочів", "краснокут", "коломак", "ков'яг", "пархомів", "шарівк", "мерчик"],
+    },
+    {
+        "id": "r_iziumskyi",
+        "osmName": "Ізюмський район",
+        "name": "Ізюмський район",
+        "short": "Ізюмський р-н",
+        "alertsSlug": "izyumskij-rayon",
+        "subtitle": "Ізюм, Балаклія, Барвінкове, Савинці, Донець, Борова",
+        "keywords": ["ізюм", "балакл", "барвінк", "барвенк", "савинц", "донець", "боров", "андріївк"],
+    },
+    {
+        "id": "r_lozivskyi",
+        "osmName": "Лозівський район",
+        "name": "Лозівський район",
+        "short": "Лозівський р-н",
+        "alertsSlug": "lozivskij-rayon",
+        "subtitle": "Лозова, Златопіль (Первомайський), Близнюки, Панютине, Краснопавлівка",
+        "keywords": ["лозов", "первомайск", "златоп", "близнюк", "панютин", "краснопавл", "біляївк", "олексіївськ"],
+    },
+    {
+        "id": "r_berestynskyi",
+        "osmName": "Берестинський район",
+        "name": "Берестинський район",
+        "short": "Берестинський р-н",
+        "alertsSlug": "berestinskij-rayon",
+        "subtitle": "Берестин (Красноград), Кегичівка, Сахновщина, Зачепилівка",
+        "keywords": ["берестин", "красноград", "кегичів", "сахновщин", "зачепил", "старовір", "наталине"],
+    },
+    {
+        "id": "r_kupianskyi",
+        "osmName": "Куп’янський район",
+        "name": "Куп'янський район",
+        "short": "Куп'янський р-н",
+        "alertsSlug": "kupyanskij-rayon",
+        "subtitle": "Куп'янськ, Шевченкове, Великий Бурлук, Дворічна, Ківшарівка",
+        "keywords": ["куп'ян", "купян", "шевченков", "великий бурлук", "дворіч", "ківшар"],
+    },
+]
+
+# Key cities, towns & settlements across Kharkiv Oblast (exact OSM coordinates)
+OBLAST_TOWNS = [
+    # --- Харківський район (24 НП) ---
+    {"id": "t_ch_lozova", "raion": "r_kharkivskyi", "name": "с. Черкаська Лозова", "short": "Ч. Лозова", "hromada": "Малоданилівська громада", "lat": 50.1045, "lng": 36.2223, "major": True, "keywords": ["черкаська лозов", "ч.лозов", "мала данил", "м.данил"], "fallbackQueues": ["1.2", "1.1", "3.1", "3.2"]},
+    {"id": "t_m_danylivka", "raion": "r_kharkivskyi", "name": "с-ще Мала Данилівка", "short": "М. Данилівка", "hromada": "Малоданилівська громада", "lat": 50.0635, "lng": 36.1636, "major": False, "keywords": ["мала данил", "м.данил"]},
+    {"id": "t_derhachi", "raion": "r_kharkivskyi", "name": "м. Дергачі", "short": "Дергачі", "hromada": "Дергачівська громада", "alertsSlug": "harkivskij-rayon/dergachivska-terytorialna-hromada", "lat": 50.1071, "lng": 36.1206, "major": True, "keywords": ["дергач"]},
+    {"id": "t_slatyne", "raion": "r_kharkivskyi", "name": "с-ще Слатине", "short": "Слатине", "hromada": "Дергачівська громада", "alertsSlug": "harkivskij-rayon/dergachivska-terytorialna-hromada", "lat": 50.2091, "lng": 36.1572, "major": False, "keywords": ["слатин", "дергач"]},
+    {"id": "t_tsyrkuny", "raion": "r_kharkivskyi", "name": "с. Циркуни", "short": "Циркуни", "hromada": "Циркунівська громада", "lat": 50.0820, "lng": 36.3871, "major": True, "keywords": ["циркун"]},
+    {"id": "t_rus_lozova", "raion": "r_kharkivskyi", "name": "с. Руська Лозова", "short": "Р. Лозова", "hromada": "Дергачівська громада", "alertsSlug": "harkivskij-rayon/dergachivska-terytorialna-hromada", "lat": 50.1417, "lng": 36.2863, "major": False, "keywords": ["руська лозов", "дергач"]},
+    {"id": "t_lyptsi", "raion": "r_kharkivskyi", "name": "с. Липці", "short": "Липці", "hromada": "Липецька громада", "alertsSlug": "harkivskij-rayon/lipecka-terytorialna-hromada", "lat": 50.2037, "lng": 36.4244, "major": False, "keywords": ["липц"]},
+    {"id": "t_vilkhivka", "raion": "r_kharkivskyi", "name": "с. Вільхівка", "short": "Вільхівка", "hromada": "Вільхівська громада", "alertsSlug": "harkivskij-rayon/vilhivska-terytorialna-hromada", "lat": 49.9875, "lng": 36.5137, "major": False, "keywords": ["вільхівк"]},
+    {"id": "t_solonytsivka", "raion": "r_kharkivskyi", "name": "с-ще Солоницівка", "short": "Солоницівка", "hromada": "Солоницівська громада", "alertsSlug": "harkivskij-rayon/solonicivska-terytorialna-hromada", "lat": 49.9906, "lng": 36.0551, "major": True, "keywords": ["солоницівк", "солоницывк", "подворк", "подвірк"]},
+    {"id": "t_pisochyn", "raion": "r_kharkivskyi", "name": "с-ще Пісочин", "short": "Пісочин", "hromada": "Пісочинська громада", "lat": 49.9548, "lng": 36.1039, "major": True, "keywords": ["пісочин", "писочин"]},
+    {"id": "t_korotych", "raion": "r_kharkivskyi", "name": "с-ще Коротич", "short": "Коротич", "hromada": "Пісочинська громада", "lat": 49.9517, "lng": 36.0396, "major": False, "keywords": ["коротич", "пісочин"]},
+    {"id": "t_liubotyn", "raion": "r_kharkivskyi", "name": "м. Люботин", "short": "Люботин", "hromada": "Люботинська громада", "alertsSlug": "harkivskij-rayon/lyubotinska-terytorialna-hromada", "lat": 49.9436, "lng": 35.9185, "major": True, "keywords": ["люботин"]},
+    {"id": "t_vilshany", "raion": "r_kharkivskyi", "name": "с-ще Вільшани", "short": "Вільшани", "hromada": "Солоницівська громада", "alertsSlug": "harkivskij-rayon/solonicivska-terytorialna-hromada", "lat": 50.0514, "lng": 35.8839, "major": False, "keywords": ["вільшан", "ольшан"]},
+    {"id": "t_budy", "raion": "r_kharkivskyi", "name": "с-ще Буди", "short": "Буди", "hromada": "Південноміська громада", "lat": 49.8916, "lng": 36.0238, "major": False, "keywords": ["буди"]},
+    {"id": "t_pokotylivka", "raion": "r_kharkivskyi", "name": "с-ще Покотилівка", "short": "Покотилівка", "hromada": "Височанська громада", "alertsSlug": "harkivskij-rayon/visochanska-terytorialna-hromada", "lat": 49.9161, "lng": 36.1804, "major": False, "keywords": ["покотилів"]},
+    {"id": "t_vysokyi", "raion": "r_kharkivskyi", "name": "с-ще Високий", "short": "Високий", "hromada": "Височанська громада", "alertsSlug": "harkivskij-rayon/visochanska-terytorialna-hromada", "lat": 49.8912, "lng": 36.1287, "major": True, "keywords": ["високий"]},
+    {"id": "t_pivdenne", "raion": "r_kharkivskyi", "name": "м. Південне", "short": "Південне", "hromada": "Південноміська громада", "lat": 49.8847, "lng": 36.0667, "major": False, "keywords": ["південне"]},
+    {"id": "t_merefa", "raion": "r_kharkivskyi", "name": "м. Мерефа", "short": "Мерефа", "hromada": "Мереф'янська громада", "alertsSlug": "harkivskij-rayon/merefyanska-terytorialna-hromada", "lat": 49.8183, "lng": 36.0629, "major": True, "keywords": ["мереф"]},
+    {"id": "t_bezliudivka", "raion": "r_kharkivskyi", "name": "с-ще Безлюдівка", "short": "Безлюдівка", "hromada": "Безлюдівська громада", "lat": 49.8707, "lng": 36.2985, "major": True, "keywords": ["безлюдів"]},
+    {"id": "t_vasyshcheve", "raion": "r_kharkivskyi", "name": "с-ще Васищеве", "short": "Васищеве", "hromada": "Безлюдівська громада", "lat": 49.8354, "lng": 36.3312, "major": False, "keywords": ["васищев"]},
+    {"id": "t_khorosheve", "raion": "r_kharkivskyi", "name": "с-ще Хорошеве", "short": "Хорошеве", "hromada": "Безлюдівська громада", "lat": 49.8534, "lng": 36.2240, "major": False, "keywords": ["хорошев", "безлюдів"]},
+    {"id": "t_nova_vodolaha", "raion": "r_kharkivskyi", "name": "с-ще Нова Водолага", "short": "Н. Водолага", "hromada": "Нововодолазька громада", "alertsSlug": "harkivskij-rayon/novovodolazka-terytorialna-hromada", "lat": 49.7181, "lng": 35.8602, "major": True, "keywords": ["водолаг"]},
+    {"id": "t_rohan_smt", "raion": "r_kharkivskyi", "name": "с-ще Рогань", "short": "Рогань (с-ще)", "hromada": "Роганська громада", "lat": 49.9035, "lng": 36.4791, "major": False, "keywords": ["смт роган", "роган"]},
+    {"id": "t_dokuchaievske", "raion": "r_kharkivskyi", "name": "с-ще Докучаєвське", "short": "Докучаєвське", "hromada": "Роганська громада", "lat": 49.8940, "lng": 36.4496, "major": False, "keywords": ["докучаєв"]},
+
+    # --- Чугуївський район (10 НП) ---
+    {"id": "t_chuhuiv", "raion": "r_chuhuivskyi", "name": "м. Чугуїв", "short": "Чугуїв", "hromada": "Чугуївська громада", "lat": 49.8366, "lng": 36.6899, "major": True, "keywords": ["чугуїв", "чугуев"]},
+    {"id": "t_zmiiv", "raion": "r_chuhuivskyi", "name": "м. Зміїв", "short": "Зміїв", "hromada": "Зміївська громада", "lat": 49.7019, "lng": 36.3633, "major": True, "keywords": ["зміїв"]},
+    {"id": "t_slobozhanske", "raion": "r_chuhuivskyi", "name": "м. Слобожанське", "short": "Слобожанське", "hromada": "Слобожанська громада", "lat": 49.5990, "lng": 36.5242, "major": True, "keywords": ["слобожанськ"]},
+    {"id": "t_eskhar", "raion": "r_chuhuivskyi", "name": "с-ще Есхар", "short": "Есхар", "hromada": "Новопокровська громада", "lat": 49.7953, "lng": 36.5927, "major": False, "keywords": ["есхар"]},
+    {"id": "t_kochetok", "raion": "r_chuhuivskyi", "name": "с-ще Кочеток", "short": "Кочеток", "hromada": "Чугуївська громада", "lat": 49.8720, "lng": 36.7255, "major": False, "keywords": ["кочеток"]},
+    {"id": "t_novopokrovka", "raion": "r_chuhuivskyi", "name": "с-ще Новопокровка", "short": "Новопокровка", "hromada": "Новопокровська громада", "lat": 49.8377, "lng": 36.5550, "major": False, "keywords": ["новопокров"]},
+    {"id": "t_malynivka", "raion": "r_chuhuivskyi", "name": "с-ще Малинівка", "short": "Малинівка", "hromada": "Малинівська громада", "lat": 49.8007, "lng": 36.7181, "major": False, "keywords": ["малинівк", "малинік"]},
+    {"id": "t_staryi_saltiv", "raion": "r_chuhuivskyi", "name": "с-ще Старий Салтів", "short": "Ст. Салтів", "hromada": "Старосалтівська громада", "lat": 50.0719, "lng": 36.7861, "major": False, "keywords": ["старий салтів", "салтів"]},
+    {"id": "t_pechenihy", "raion": "r_chuhuivskyi", "name": "с-ще Печеніги", "short": "Печеніги", "hromada": "Печенізька громада", "lat": 49.8655, "lng": 36.9398, "major": False, "keywords": ["печеніг"]},
+    {"id": "t_vovchansk", "raion": "r_chuhuivskyi", "name": "м. Вовчанськ", "short": "Вовчанськ", "hromada": "Вовчанська громада", "alertsSlug": "chuguyivskij-rayon/vovchanska-terytorialna-hromada", "lat": 50.2929, "lng": 36.9370, "major": True, "keywords": ["вовчанськ"]},
+
+    # --- Богодухівський район (6 НП) ---
+    {"id": "t_bohodukhiv", "raion": "r_bohodukhivskyi", "name": "м. Богодухів", "short": "Богодухів", "hromada": "Богодухівська громада", "alertsSlug": "bogoduhivskij-rayon/bogoduhivska-terytorialna-hromada", "lat": 50.1602, "lng": 35.5221, "major": True, "keywords": ["богодух"]},
+    {"id": "t_valky", "raion": "r_bohodukhivskyi", "name": "м. Валки", "short": "Валки", "hromada": "Валківська громада", "alertsSlug": "bogoduhivskij-rayon/valkivska-terytorialna-hromada", "lat": 49.8306, "lng": 35.6088, "major": True, "keywords": ["валк"]},
+    {"id": "t_zolochiv", "raion": "r_bohodukhivskyi", "name": "с-ще Золочів", "short": "Золочів", "hromada": "Золочівська громада", "lat": 50.2791, "lng": 35.9824, "major": True, "keywords": ["золочів"]},
+    {"id": "t_krasnokutsk", "raion": "r_bohodukhivskyi", "name": "с-ще Краснокутськ", "short": "Краснокутськ", "hromada": "Краснокутська громада", "lat": 50.0626, "lng": 35.1648, "major": True, "keywords": ["краснокут"]},
+    {"id": "t_kolomak", "raion": "r_bohodukhivskyi", "name": "с-ще Коломак", "short": "Коломак", "hromada": "Коломацька громада", "lat": 49.8436, "lng": 35.3135, "major": False, "keywords": ["коломак"]},
+    {"id": "t_koviahy", "raion": "r_bohodukhivskyi", "name": "с-ще Ков'яги", "short": "Ков'яги", "hromada": "Валківська громада", "lat": 49.9044, "lng": 35.5694, "major": False, "keywords": ["ков'яг"]},
+
+    # --- Ізюмський район (6 НП) ---
+    {"id": "t_izium", "raion": "r_iziumskyi", "name": "м. Ізюм", "short": "Ізюм", "hromada": "Ізюмська громада", "lat": 49.1913, "lng": 37.2784, "major": True, "keywords": ["ізюм"]},
+    {"id": "t_balakliia", "raion": "r_iziumskyi", "name": "м. Балаклія", "short": "Балаклія", "hromada": "Балаклійська громада", "alertsSlug": "izyumskij-rayon/balaklijska-terytorialna-hromada", "lat": 49.4521, "lng": 36.8398, "major": True, "keywords": ["балакл"]},
+    {"id": "t_barvinkove", "raion": "r_iziumskyi", "name": "м. Барвінкове", "short": "Барвінкове", "hromada": "Барвінківська громада", "alertsSlug": "izyumskij-rayon/barvinkivska-terytorialna-hromada", "lat": 48.9030, "lng": 37.0246, "major": True, "keywords": ["барвінк", "барвенк"]},
+    {"id": "t_savyntsi", "raion": "r_iziumskyi", "name": "с-ще Савинці", "short": "Савинці", "hromada": "Савинська громада", "lat": 49.3960, "lng": 37.0502, "major": False, "keywords": ["савинц"]},
+    {"id": "t_donets", "raion": "r_iziumskyi", "name": "с-ще Донець", "short": "Донець", "hromada": "Донецька громада", "lat": 49.5092, "lng": 36.5696, "major": False, "keywords": ["донець", "андріївк"]},
+    {"id": "t_borova", "raion": "r_iziumskyi", "name": "с-ще Борова", "short": "Борова", "hromada": "Борівська громада", "lat": 49.3799, "lng": 37.6253, "major": False, "keywords": ["боров"]},
+
+    # --- Лозівський район (5 НП) ---
+    {"id": "t_lozova", "raion": "r_lozivskyi", "name": "м. Лозова", "short": "Лозова", "hromada": "Лозівська громада", "lat": 48.8842, "lng": 36.3160, "major": True, "keywords": ["лозова", "м.лозов", "м. лозов"]},
+    {"id": "t_zlatopil", "raion": "r_lozivskyi", "name": "м. Златопіль (Первомайський)", "short": "Златопіль", "hromada": "Златопільська громада", "alertsSlug": "lozivskij-rayon/pervomajska-terytorialna-hromada", "lat": 49.3896, "lng": 36.2127, "major": True, "keywords": ["первомайск", "златоп"]},
+    {"id": "t_blyzniuky", "raion": "r_lozivskyi", "name": "с-ще Близнюки", "short": "Близнюки", "hromada": "Близнюківська громада", "lat": 48.8531, "lng": 36.5519, "major": True, "keywords": ["близнюк"]},
+    {"id": "t_paniutyne", "raion": "r_lozivskyi", "name": "с-ще Панютине", "short": "Панютине", "hromada": "Лозівська громада", "lat": 48.9380, "lng": 36.2830, "major": False, "keywords": ["панютин"]},
+    {"id": "t_krasnopavlivka", "raion": "r_lozivskyi", "name": "с-ще Краснопавлівка", "short": "Краснопавлівка", "hromada": "Лозівська громада", "lat": 49.1370, "lng": 36.3208, "major": False, "keywords": ["краснопавл"]},
+
+    # --- Берестинський район (4 НП) ---
+    {"id": "t_berestyn", "raion": "r_berestynskyi", "name": "м. Берестин (Красноград)", "short": "Берестин", "hromada": "Берестинська громада", "alertsSlug": "berestinskij-rayon/krasnogradska-terytorialna-hromada", "lat": 49.3741, "lng": 35.4494, "major": True, "keywords": ["берестин", "красноград"]},
+    {"id": "t_kehychivka", "raion": "r_berestynskyi", "name": "с-ще Кегичівка", "short": "Кегичівка", "hromada": "Кегичівська громада", "lat": 49.2891, "lng": 35.7626, "major": True, "keywords": ["кегичів"]},
+    {"id": "t_sakhnovshchyna", "raion": "r_berestynskyi", "name": "с-ще Сахновщина", "short": "Сахновщина", "hromada": "Сахновщинська громада", "lat": 49.1517, "lng": 35.8753, "major": True, "keywords": ["сахновщин"]},
+    {"id": "t_zachepylivka", "raion": "r_berestynskyi", "name": "с-ще Зачепилівка", "short": "Зачепилівка", "hromada": "Зачепилівська громада", "lat": 49.1955, "lng": 35.2409, "major": False, "keywords": ["зачепил"]},
+
+    # --- Куп'янський район (4 НП) ---
+    {"id": "t_kupiansk", "raion": "r_kupianskyi", "name": "м. Куп'янськ", "short": "Куп'янськ", "hromada": "Куп'янська громада", "lat": 49.7114, "lng": 37.6139, "major": True, "keywords": ["куп'ян", "купян"]},
+    {"id": "t_shevchenkove", "raion": "r_kupianskyi", "name": "с-ще Шевченкове", "short": "Шевченкове", "hromada": "Шевченківська громада", "lat": 49.6950, "lng": 37.1753, "major": True, "keywords": ["шевченков"]},
+    {"id": "t_velykyi_burluk", "raion": "r_kupianskyi", "name": "с-ще Великий Бурлук", "short": "В. Бурлук", "hromada": "Великобурлуцька громада", "lat": 50.0597, "lng": 37.3855, "major": True, "keywords": ["великий бурлук", "бурлук"]},
+    {"id": "t_dvorichna", "raion": "r_kupianskyi", "name": "с-ще Дворічна", "short": "Дворічна", "hromada": "Дворічанська громада", "lat": 49.8509, "lng": 37.6826, "major": False, "keywords": ["дворіч"]},
+]
+
+# 6 major nearby suburbs (kept for backwards compatibility)
 SUBURBS = [
     {"id": "pisochyn", "name": "Пісочин", "area": "Приміська зона", "lat": 49.9540, "lng": 36.1050, "radius": 1800, "keywords": ["пісочин", "писочин", "мобіль", "квартальн"]},
     {"id": "solonytsivka", "name": "Солоницівка / Пересічне", "area": "Приміська зона", "lat": 49.9940, "lng": 36.0530, "radius": 2000, "keywords": ["солоницівк", "солоницывк", "пересічн", "подвірк"]},
@@ -218,7 +362,7 @@ def round_ring(ring: list[list[float]]) -> list[list[float]]:
     return [[round(p[0], 4), round(p[1], 4)] for p in ring]
 
 
-def tally_entries(entries, keywords, kharkiv_only: bool):
+def tally_entries(entries, keywords, kharkiv_only: bool = False, oblast_only: bool = False):
     kw_norms = [norm(k) for k in keywords]
     queue_weights: dict[str, int] = {}
     queue_counts: dict[str, int] = {}
@@ -227,8 +371,12 @@ def tally_entries(entries, keywords, kharkiv_only: bool):
     ref_hits = 0
 
     for e in entries:
-        entry_settlement = e.get("s", "")
-        if kharkiv_only and not entry_settlement.startswith("м. Харків"):
+        entry_settlement = e.get("s", "").strip()
+        es_low = entry_settlement.lower()
+        is_kharkiv_city = ("харків" in es_low) and ("район" not in es_low) and ("р-н" not in es_low) and ("област" not in es_low)
+        if kharkiv_only and not is_kharkiv_city:
+            continue
+        if oblast_only and (is_kharkiv_city or e.get("src") == "ref_2024"):
             continue
         hay = norm(f"{entry_settlement} {e.get('a', '')}")
         if not any(k in hay for k in kw_norms):
@@ -359,7 +507,7 @@ def main():
     # 4. Build nearby suburbs
     output_suburbs = []
     for s in SUBURBS:
-        stats = tally_entries(entries, s["keywords"], kharkiv_only=False)
+        stats = tally_entries(entries, s["keywords"], oblast_only=True)
         output_suburbs.append({
             "id": s["id"],
             "name": s["name"],
@@ -370,23 +518,87 @@ def main():
             **stats,
         })
 
+    # 5. Build 7 official Kharkiv Oblast Raions (real OSM polygons)
+    osm_raions_list = json.loads(OBLAST_RAIONS_PATH.read_text(encoding="utf-8")) if OBLAST_RAIONS_PATH.exists() else []
+    osm_raion_by_name = {norm(r["name"]): r for r in osm_raions_list}
+    output_oblast_raions = []
+    raion_by_id = {}
+    for r in OBLAST_RAIONS:
+        g = osm_raion_by_name.get(norm(r["osmName"]), {})
+        stats = tally_entries(entries, r["keywords"], oblast_only=True)
+        obj = {
+            "id": r["id"],
+            "name": r["name"],
+            "short": r["short"],
+            "area": r["subtitle"],
+            "alertsUrl": f"https://alerts.energy/kharkivska-oblast/{r['alertsSlug']}",
+            "lat": g.get("lat", 49.9),
+            "lng": g.get("lng", 36.3),
+            "polygons": g.get("polygons", []),
+            **stats,
+        }
+        output_oblast_raions.append(obj)
+        raion_by_id[r["id"]] = obj
+
+    # 6. Build 59 cities, towns & key settlements across Kharkiv Oblast
+    output_oblast_towns = []
+    for t in OBLAST_TOWNS:
+        parent = raion_by_id[t["raion"]]
+        stats = tally_entries(entries, t["keywords"], oblast_only=True)
+        is_estimated = False
+        if stats["totalMatches"] == 0:
+            is_estimated = True
+            if t.get("fallbackQueues"):
+                fqs = t["fallbackQueues"]
+                pct = round(100 / len(fqs))
+                stats["queues"] = [{"q": q, "pct": pct, "hits": 0} for q in fqs]
+                stats["allQueues"] = list(fqs)
+            else:
+                stats["queues"] = parent["queues"]
+                stats["allQueues"] = parent["allQueues"]
+        alerts_slug = t.get("alertsSlug")
+        alerts_url = (
+            f"https://alerts.energy/kharkivska-oblast/{alerts_slug}"
+            if alerts_slug
+            else parent["alertsUrl"]
+        )
+        output_oblast_towns.append({
+            "id": t["id"],
+            "raionId": t["raion"],
+            "raionName": parent["name"],
+            "name": t["name"],
+            "short": t["short"],
+            "area": f"{t['hromada']} · {parent['short']}",
+            "lat": t["lat"],
+            "lng": t["lng"],
+            "major": bool(t.get("major")),
+            "isEstimated": is_estimated,
+            "alertsUrl": alerts_url,
+            **stats,
+        })
+
     payload = {
         "meta": {
             "districtCount": len(output_districts),
             "microCount": len(output_micros),
             "quarterCount": len(output_quarters),
             "suburbCount": len(output_suburbs),
+            "oblastRaionCount": len(output_oblast_raions),
+            "oblastTownCount": len(output_oblast_towns),
         },
         "districts": output_districts,
         "microdistricts": output_micros,
         "quarters": output_quarters,
         "suburbs": output_suburbs,
+        "oblastRaions": output_oblast_raions,
+        "oblastTowns": output_oblast_towns,
     }
     OUT_PATH.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(
         f"Saved {OUT_PATH} ({OUT_PATH.stat().st_size} bytes) | "
         f"districts={len(output_districts)}, microdistricts={len(output_micros)}, "
-        f"quarters={len(output_quarters)}, suburbs={len(output_suburbs)}"
+        f"quarters={len(output_quarters)}, oblastRaions={len(output_oblast_raions)}, "
+        f"oblastTowns={len(output_oblast_towns)}"
     )
 
 
