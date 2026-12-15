@@ -333,6 +333,165 @@ def fetch_oblenergo_news() -> list[dict]:
     return items
 
 
+# Approximate Kharkiv street/area geocoder for pinning 1562 outages onto the map
+KHARKIV_STREET_HINTS = [
+    (["науки", "данилевськ", "культури", "бакулін", "тобольськ", "отакара", "23 серпн", "дерев'янк"], 50.0155, 36.2245, "Центр / Павлове Поле"),
+    (["перемог", "людвіга свобод", "ахсаров", "цілиноград", "олексіїв"], 50.0565, 36.2040, "Олексіївка"),
+    (["сумськ", "пушкінськ", "сковород", "римарськ", "алчевськ", "мироносиц"], 50.0040, 36.2355, "Центр / Нагірний"),
+    (["салтівськ", "академіка павлов", "тракторобуд", "ювілейн", "валентинів", "гвардійц", "широнінц"], 50.0120, 36.3320, "Салтівка"),
+    (["героїв прац", "дружби народ", "бучм", "ужвій", "сердюк", "метробуд"], 50.0390, 36.3530, "Північна Салтівка"),
+    (["олександрівськ", "альошин", "миру", "біблик", "біблік", "індустріальн", "каркач", "фрунз", "пожарськ", "танков"], 49.9475, 36.3740, "ХТЗ / Індустріальний"),
+    (["роган", "горизонт", "грицевц", "зубарєв", "шариков"], 49.9225, 36.4250, "Рогань / Горизонт"),
+    (["григоренк", "танкоп", "харківських дивіз", "жасмінов", "стадіонн", "садов", "ланду", "ландау", "байрон", "ньютон", "моторн", "прогресивн"], 49.9610, 36.3180, "Нові Дома / Слобідський"),
+    (["хемзів", "трансформатор", "тарасенк", "плеханів", "молочн", "захисників", "героїв харков", "франківськ", "сомівськ", "новонабережн", "старо-іскрин", "іскрин"], 49.9885, 36.2710, "Захисників України / ХЕМЗ"),
+    (["москалів", "катеринин", "гончарів", "бавар", "любові мал", "новожанів", "селянськ", "конева", "лугов", "озерян", "прохолод", "климовськ"], 49.9690, 36.2050, "Москалівка / Нова Баварія"),
+    (["полтавськ", "холодногір", "залютин", "волонтер", "клапцов", "вокзальн", "коцар", "чеботар", "панасів", "котлов", "сортув", "іванівк"], 49.9860, 36.1850, "Холодна Гора / Вокзал"),
+    (["гагарін", "одеськ", "основ", "аеропорт", "зернов", "жихор", "достоєвськ", "деповськ"], 49.9450, 36.2560, "Основа / пр. Гагаріна"),
+    (["шевченк", "журавлів", "матюшенк", "веснін", "жуковськ", "проскури", "лейпунськ", "п'ятихат", "курчатов"], 50.0560, 36.2780, "Журавлівка / П'ятихатки"),
+    (["немишл", "краснодар", "велозавод", "амосов", "смарагд", "праці", "вербн", "таборов", "степов", "алуштин"], 49.9820, 36.3450, "Немишля / 602-й"),
+]
+
+
+def geocode_1562_hint(addr_text: str) -> tuple[float, float, str]:
+    low = addr_text.lower()
+    for keys, lat, lng, label in KHARKIV_STREET_HINTS:
+        if any(k in low for k in keys):
+            return lat, lng, label
+    return 49.9935, 36.2304, "м. Харків"
+
+
+def fetch_1562_outages(max_pages: int = 3) -> list[dict]:
+    """Fetch active & planned AT 'Kharkivoblenergo' (org=184) outages from 1562.kharkivrada.gov.ua."""
+    items: list[dict] = []
+    seen_ids: set[str] = set()
+    try:
+        page_html = fetch_text("https://1562.kharkivrada.gov.ua/perelik-vsi/", timeout=20)
+    except Exception as exc:
+        print(f"[WARN] Failed fetching 1562 portal: {exc}", file=sys.stderr)
+        return items
+
+    from_m = re.search(r'name="from"[^>]*value="([^"]+)"', page_html, re.I)
+    to_m = re.search(r'name="to"[^>]*value="([^"]+)"', page_html, re.I)
+    from_val = from_m.group(1) if from_m else datetime.datetime.now(KYIV_TZ).strftime("%Y/%m/%d")
+    to_val = to_m.group(1) if to_m else (datetime.datetime.now(KYIV_TZ) + datetime.timedelta(days=30)).strftime("%Y/%m/%d")
+
+    def get_selected(select_id: str) -> list[str]:
+        m = re.search(rf'<select[^>]*id="{select_id}"[^>]*>(.*?)</select>', page_html, re.S | re.I)
+        if not m:
+            return []
+        return re.findall(r'<option[^>]+value="([^"]+)"[^>]*selected', m.group(1), re.I)
+
+    from urllib.parse import quote
+    qs_parts = [
+        f"from={quote(from_val, safe='')}",
+        f"to={quote(to_val, safe='')}",
+        "streetid=", "skyscraperid=", "street=", "house=",
+        "radio1580works=1",
+        "radio1580datetype=1",
+        "organizationMultiSelect%5B%5D=184",
+    ]
+    for v in get_selected("ServiceGroup"):
+        qs_parts.append(f"ServiceGroup%5B%5D={quote(v, safe='')}")
+    for v in get_selected("InformType"):
+        qs_parts.append(f"InformType%5B%5D={quote(v, safe='')}")
+    for v in get_selected("DistributionPoint"):
+        qs_parts.append(f"DistributionPoint%5B%5D={quote(v, safe='')}")
+    qs_parts.append("DistributionPointCountAll=9")
+    qs_data = "&".join(qs_parts)
+
+    rn = "0"
+    boundary = "----SvitloKharkiv1562Boundary"
+
+    for _ in range(max_pages):
+        fields = [
+            ("data", qs_data),
+            ("rn", rn),
+            ("all", "1"),
+            ("isFrame", ""),
+            ("hr", "1"),
+            ("ls", "0"),
+            ("conf", "0"),
+            ("frameJeoId", "0"),
+        ]
+        body_parts = []
+        for k, v in fields:
+            body_parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n')
+        body_parts.append(f"--{boundary}--\r\n")
+        payload = "".join(body_parts).encode("utf-8")
+
+        req = urllib.request.Request(
+            "https://1562.kharkivrada.gov.ua/ajax/inform/informList-v2.php",
+            data=payload,
+            headers={
+                **HEADERS,
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+                "Referer": "https://1562.kharkivrada.gov.ua/perelik-vsi/",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                chunk_html = resp.read().decode("utf-8", errors="replace")
+        except Exception as exc:
+            print(f"[WARN] Failed 1562 POST rn={rn}: {exc}", file=sys.stderr)
+            break
+
+        cards = chunk_html.split('<div class="row gx-3 mt-4" id="infoId')[1:]
+        if not cards:
+            break
+
+        for card in cards:
+            id_m = re.match(r'(\d+)"', card)
+            if not id_m:
+                continue
+            cid = id_m.group(1)
+            if cid in seen_ids:
+                continue
+            seen_ids.add(cid)
+
+            title_m = re.search(r"<h5[^>]*>(.*?)</h5>", card, re.S | re.I)
+            title = clean_html_to_text(title_m.group(1)) if title_m else "Роботи АТ «Харківобленерго»"
+            start_m = re.search(r"Початок:\s*([^<]+)", card, re.I)
+            plan_m = re.search(r"Заплановано:\s*([^<]+)", card, re.I)
+            start_str = start_m.group(1).strip() if start_m else ""
+            plan_str = plan_m.group(1).strip() if plan_m else ""
+
+            body_m = re.search(r'<div class="card-body[^>]*>(.*?)</div>\s*<div class="card-footer"', card, re.S | re.I)
+            addr_raw = body_m.group(1) if body_m else ""
+            addr_raw = re.sub(r'<div class="d-block d-md-none">.*?</div>', "", addr_raw, flags=re.S | re.I)
+            addr_raw = re.sub(r"<style>.*?</style>", "", addr_raw, flags=re.S | re.I)
+            addr_raw = re.sub(r"<span class=['\"]forOrgMembersOnly['\"]>.*?</span>", "", addr_raw, flags=re.S | re.I)
+            addr_raw = re.sub(r"<br[^>]*>", "; ", addr_raw, flags=re.I)
+            addr_clean = clean_html_to_text(addr_raw).lstrip("; ").strip()
+            addr_clean = re.sub(r"\s*;\s*;\s*", "; ", addr_clean)
+
+            is_emergency = bool(re.search(r"аварійн|icon-emergency", card, re.I))
+            lat, lng, area_hint = geocode_1562_hint(addr_clean)
+
+            # Extract street names cleanly for matching against user favorites
+            streets = [s.split("буд.")[0].strip() for s in addr_clean.split(";") if s.strip()][:10]
+
+            items.append({
+                "id": f"1562-{cid}",
+                "title": title[:160],
+                "isEmergency": is_emergency,
+                "start": start_str,
+                "plannedEnd": plan_str,
+                "addresses": addr_clean[:500],
+                "streets": streets,
+                "area": area_hint,
+                "lat": lat,
+                "lng": lng,
+                "url": "https://1562.kharkivrada.gov.ua/perelik-vsi/",
+            })
+
+        next_m = re.search(r"<loadedID[^>]*>(-?\d+)</loadedID>", chunk_html, re.I)
+        if not next_m or next_m.group(1) == "-1":
+            break
+        rn = next_m.group(1)
+
+    return items[:30]
+
+
 def classify_alert(post: dict) -> dict | None:
     """Identify emergency (GAV/SpecGAV), cancellation, or localized outage/repair announcements."""
     txt = post["text"]
@@ -405,6 +564,7 @@ def main():
     tg_posts, latest_pdf_url = parse_telegram_channel(max_pages=2)
     mirror_days = fetch_oe_outage_mirror()
     site_news = fetch_oblenergo_news()
+    outages_1562 = fetch_1562_outages(max_pages=3)
 
     days: dict[str, dict] = {}
     alerts: list[dict] = []
@@ -470,6 +630,7 @@ def main():
             "gavActive": gav_active,
             "latestGav": gav_latest,
             "alerts": alerts[:20],
+            "outages1562": outages_1562,
             "siteNews": site_news,
         },
         "days": filtered_days,
@@ -477,7 +638,7 @@ def main():
 
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     OUT_PATH.write_text(json.dumps(output, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"Saved {OUT_PATH} | days={list(filtered_days.keys())} | gavActive={gav_active} | alerts={len(alerts)}")
+    print(f"Saved {OUT_PATH} | days={list(filtered_days.keys())} | gavActive={gav_active} | alerts={len(alerts)} | 1562={len(outages_1562)}")
 
 
 if __name__ == "__main__":

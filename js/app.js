@@ -21,8 +21,11 @@
     addresses: [],
     addressMeta: null,
     mapDistricts: [],
-    mapZones: [],
-    mapLayer: 'districts',
+    mapMicrodistricts: [],
+    mapQuarters: [],
+    mapSuburbs: [],
+    mapLayer: 'microdistricts',
+    show1562OnMap: true,
     mapFilter: 'live',
     mapTimeMin: null, // null = live current Kyiv time; integer 0..1410 = scrubbed time
     mapPlayTimer: null,
@@ -516,17 +519,31 @@
 
   function findMatchingAlerts(fav) {
     const alerts = state.schedule?.emergency?.alerts || [];
+    const o1562 = state.schedule?.emergency?.outages1562 || [];
     if (!fav.address) return [];
     const tokens = normSearch(fav.address)
       .split(' ')
       .filter((w) => w.length >= 4 && !['улица', 'вулиця', 'просп', 'проспект', 'провулок', 'будинок', 'харкив', 'харьков', 'район', 'область'].includes(w));
     if (!tokens.length) return [];
 
-    return alerts.filter((a) => {
-      if (a.kind === 'gav' || a.kind === 'gav_cancelled') return false;
+    const matched = [];
+    for (const o of o1562) {
+      const hay = normSearch(`${o.addresses} ${o.area}`);
+      if (tokens.some((t) => hay.includes(t))) {
+        matched.push({
+          title: `🛠️ 1562: ${o.isEmergency ? 'Аварійне' : 'Планове'} відкл. (${o.start} → ${o.plannedEnd})`,
+          url: o.url,
+        });
+      }
+    }
+    for (const a of alerts) {
+      if (a.kind === 'gav' || a.kind === 'gav_cancelled') continue;
       const hay = normSearch(`${a.title} ${a.text} ${(a.locations || []).join(' ')}`);
-      return tokens.some((t) => hay.includes(t));
-    }).slice(0, 2);
+      if (tokens.some((t) => hay.includes(t))) {
+        matched.push({ title: a.title, url: a.url });
+      }
+    }
+    return matched.slice(0, 2);
   }
 
   // ---------- Data Loading + Live Mirror Fallback ----------
@@ -601,7 +618,7 @@
       const [schedRes, addrRes, mapRes] = await Promise.all([
         fetch(`./data/schedule.json${bust}`),
         state.addresses.length ? Promise.resolve(null) : fetch(`./data/addresses.json${bust}`),
-        state.mapZones.length ? Promise.resolve(null) : fetch(`./data/map_zones.json${bust}`),
+        state.mapMicrodistricts.length ? Promise.resolve(null) : fetch(`./data/map_zones.json${bust}`),
       ]);
 
       if (schedRes.ok) {
@@ -618,7 +635,9 @@
       if (mapRes && mapRes.ok) {
         const mapJson = await mapRes.json();
         state.mapDistricts = mapJson.districts || [];
-        state.mapZones = mapJson.zones || [];
+        state.mapMicrodistricts = mapJson.microdistricts || [];
+        state.mapQuarters = mapJson.quarters || [];
+        state.mapSuburbs = mapJson.suburbs || mapJson.zones || [];
       }
 
       await tryMergeLiveMirror();
@@ -1195,6 +1214,35 @@
       return normSearch(`${a.title} ${a.text} ${(a.locations || []).join(' ')}`).includes(q);
     });
 
+    // Render 1562 Kharkivoblenergo planned & emergency works
+    const list1562 = $('#outages-1562-list');
+    const cnt1562 = $('#cnt-1562');
+    const raw1562 = em.outages1562 || [];
+    const filtered1562 = raw1562.filter((o) => {
+      if (!q) return true;
+      return normSearch(`${o.title} ${o.addresses} ${o.area}`).includes(q);
+    });
+    if (cnt1562) cnt1562.textContent = String(filtered1562.length);
+    if (list1562) {
+      list1562.innerHTML = filtered1562.length
+        ? filtered1562
+            .map((o) => `
+              <article class="card-1562 ${o.isEmergency ? 'is-emerg' : ''}">
+                <div class="card-1562-head">
+                  <strong>${o.isEmergency ? '🚨 Аварійне (1562)' : '🛠️ Планове (1562)'}</strong>
+                  <span class="loc-tag">📍 ${esc(o.area)}</span>
+                </div>
+                <div class="muted" style="font-size:0.78rem">⏱️ ${esc(o.start)} → ${esc(o.plannedEnd)}</div>
+                <div class="card-1562-addr">${esc(o.addresses)}</div>
+                <div>
+                  <a href="${esc(o.url)}" target="_blank" rel="noopener" style="font-size:0.78rem">Портал 1562 ↗</a>
+                </div>
+              </article>
+            `)
+            .join('')
+        : '<div class="muted">Активних або запланованих робіт 1562 за цим фільтром не знайдено.</div>';
+    }
+
     list.innerHTML = filteredAlerts.length
       ? filteredAlerts
           .map((a) => {
@@ -1593,15 +1641,25 @@
     }
   }
 
+  function getActiveMapItems() {
+    if (state.mapLayer === 'districts' && state.mapDistricts.length) return state.mapDistricts;
+    if (state.mapLayer === 'quarters' && state.mapQuarters.length) return state.mapQuarters;
+    if (state.mapLayer === 'suburbs' && state.mapSuburbs.length) return state.mapSuburbs;
+    return state.mapMicrodistricts.length ? state.mapMicrodistricts : state.mapDistricts;
+  }
+
   function renderMapTab() {
-    const activeItems = state.mapLayer === 'districts' && state.mapDistricts.length
-      ? state.mapDistricts
-      : state.mapZones;
+    const activeItems = getActiveMapItems();
     if (!state.schedule || !activeItems.length) return;
     renderMapControls();
 
     const ctx = getMapEvalContext();
     $$('[data-map-layer]').forEach((b) => b.classList.toggle('active', b.dataset.mapLayer === state.mapLayer));
+
+    const o1562 = state.schedule?.emergency?.outages1562 || [];
+    const cnt1562El = $('#map-1562-cnt');
+    if (cnt1562El) cnt1562El.textContent = String(o1562.length);
+    $('#btn-toggle-1562')?.classList.toggle('active-mini', state.show1562OnMap);
 
     const listEl = $('#map-zones-list');
     const countEl = $('#map-zones-count');
@@ -1618,7 +1676,7 @@
 
     for (const z of activeItems) {
       const ev = evaluateZoneStatus(z);
-      const isDistrictMode = state.mapLayer === 'districts' && Array.isArray(z.polygons) && z.polygons.length > 0;
+      const hasPolygons = Array.isArray(z.polygons) && z.polygons.length > 0;
       const isMatch = state.mapFilter === 'live' || ev.status !== 'none';
       if (isMatch) {
         visibleZones.push({ z, ev });
@@ -1646,58 +1704,59 @@
         `;
 
         let layer = null;
-        if (isDistrictMode) {
+        if (hasPolygons) {
           const fillOpacity = !isMatch
-            ? 0.07
+            ? 0.06
             : state.mapFilter === 'live'
-            ? 0.34
+            ? (state.mapLayer === 'quarters' ? 0.45 : 0.34)
             : Math.min(0.68, 0.22 + (ev.matchPct || 10) / 100);
           layer = L.polygon(z.polygons, {
             color: isMatch ? ev.color : '#475569',
             fillColor: isMatch ? ev.color : '#334155',
             fillOpacity,
-            weight: isMatch ? 2.4 : 1.2,
+            weight: state.mapLayer === 'districts' ? 2.4 : 1.7,
           }).addTo(state.leafletLayerGroup);
 
-          const shortLabel = z.name.replace(/\s*район$/i, '');
+          const shortLabel = z.short || z.name
+            .replace(/\s*район$/i, '')
+            .replace(/\s*\(.*?\)/g, '')
+            .split('/')[0]
+            .trim();
           const suffix = state.mapFilter === 'live'
             ? ` · ${ev.lightPct}%`
             : isMatch
             ? ` (${ev.matchPct}%)`
             : '';
+
+          const showPermanent = state.mapLayer === 'districts' || state.mapLayer === 'microdistricts';
           layer.bindTooltip(`${shortLabel}${suffix}`, {
-            permanent: true,
+            permanent: showPermanent,
             direction: 'center',
-            className: 'district-label-tooltip',
+            className: state.mapLayer === 'districts' ? 'district-label-tooltip' : 'micro-label-tooltip',
           });
         } else if (isMatch) {
-          // Sleek proportional dot-marker with subtle halo instead of bulky overlapping circles
-          const haloRadius = state.mapFilter === 'live'
-            ? Math.min(1300, Math.round((z.radius || 1400) * 0.62))
-            : Math.round(550 + Math.min(1100, (ev.matchPct || 10) * 14));
+          const haloRadius = Math.min(1800, Math.round((z.radius || 1600) * 0.65));
           L.circle([z.lat, z.lng], {
             radius: haloRadius,
             color: ev.color,
             fillColor: ev.color,
             fillOpacity: 0.22,
-            weight: 1.4,
+            weight: 1.5,
             interactive: false,
           }).addTo(state.leafletLayerGroup);
 
-          const dotRadius = state.mapFilter === 'live' ? 9 : Math.max(7, Math.min(14, 6 + Math.round((ev.matchPct || 10) / 6)));
           layer = L.circleMarker([z.lat, z.lng], {
-            radius: dotRadius,
+            radius: 10,
             color: '#ffffff',
             fillColor: ev.color,
             fillOpacity: 0.94,
             weight: 2,
           }).addTo(state.leafletLayerGroup);
 
-          const shortZ = z.name.split('/')[0].trim();
-          const zSuffix = state.mapFilter === 'live' ? ` ${ev.lightPct}%` : ` ${ev.matchPct}%`;
-          layer.bindTooltip(`${shortZ}${zSuffix}`, {
+          layer.bindTooltip(`${z.name} · ${ev.lightPct}%`, {
+            permanent: true,
             direction: 'top',
-            offset: [0, -8],
+            offset: [0, -10],
             className: 'district-label-tooltip',
           });
         }
@@ -1706,6 +1765,45 @@
           layer.bindPopup(popupHtml);
           z._layer = layer;
         }
+      }
+    }
+
+    // Overlay live 1562 Kharkivoblenergo repair/emergency pins on map!
+    if (state.activeTab === 'map' && state.show1562OnMap && o1562.length && state.leafletLayerGroup && typeof window.L !== 'undefined') {
+      // Group nearby 1562 notices by coordinate so markers don't stack invisibly
+      const byCoord = new Map();
+      for (const o of o1562) {
+        const key = `${o.lat},${o.lng}`;
+        if (!byCoord.has(key)) byCoord.set(key, []);
+        byCoord.get(key).push(o);
+      }
+      for (const [, group] of byCoord) {
+        const first = group[0];
+        const hasEmerg = group.some((x) => x.isEmergency);
+        const icon = L.divIcon({
+          className: `pin-1562-icon ${hasEmerg ? 'is-emerg' : ''}`,
+          html: group.length > 1 ? String(group.length) : '🛠️',
+          iconSize: [24, 24],
+          iconAnchor: [12, 12],
+        });
+        const m = L.marker([first.lat, first.lng], { icon }).addTo(state.leafletLayerGroup);
+        const groupHtml = group
+          .map(
+            (o) => `
+              <div style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.25)">
+                <div style="font-weight:700;font-size:12px">${o.isEmergency ? '🚨 Аварійне' : '🛠️ Планове'} (${esc(o.start)} → ${esc(o.plannedEnd)})</div>
+                <div style="font-size:11.5px;margin-top:2px">${esc(o.addresses.slice(0, 220))}${o.addresses.length > 220 ? '…' : ''}</div>
+              </div>
+            `
+          )
+          .join('');
+        m.bindPopup(`
+          <div style="max-width:280px;font-family:Segoe UI,Arial,sans-serif">
+            <div style="font-weight:800;font-size:13px">🛠️ Роботи 1562 · ${esc(first.area)} (${group.length})</div>
+            ${groupHtml}
+            <div style="margin-top:6px"><a href="${esc(first.url)}" target="_blank" rel="noopener">Портал 1562 ↗</a></div>
+          </div>
+        `);
       }
     }
 
@@ -2473,12 +2571,16 @@
       renderAlerts();
     });
 
-    // Map layer switcher (9 official districts vs 22 microdistricts/suburbs)
+    // Map layer switcher (34 microdistricts / 9 districts / 40 OSM quarters / suburbs)
     $$('[data-map-layer]').forEach((btn) => {
       btn.addEventListener('click', () => {
         state.mapLayer = btn.dataset.mapLayer;
         renderMapTab();
       });
+    });
+    $('#btn-toggle-1562')?.addEventListener('click', () => {
+      state.show1562OnMap = !state.show1562OnMap;
+      renderMapTab();
     });
 
     // Map 24h time scrubber & timelapse controls

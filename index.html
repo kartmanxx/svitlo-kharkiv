@@ -200,10 +200,15 @@
         <div class="map-controls-bar">
           <div class="map-layer-row">
             <div class="map-layer-switcher" role="tablist" aria-label="Рівень карти">
-              <button type="button" class="day-chip active" data-map-layer="districts">🏛️ 9 районів Харкова</button>
-              <button type="button" class="day-chip" data-map-layer="zones">📍 Мікрорайони та передмістя (22)</button>
+              <button type="button" class="day-chip active" data-map-layer="microdistricts">🏘️ 34 мікрорайони</button>
+              <button type="button" class="day-chip" data-map-layer="districts">🏛️ 9 районів</button>
+              <button type="button" class="day-chip" data-map-layer="quarters">🧱 Квартали (OSM)</button>
+              <button type="button" class="day-chip" data-map-layer="suburbs">🌿 Передмістя</button>
             </div>
-            <div id="map-city-meter" class="map-city-meter"></div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <button type="button" id="btn-toggle-1562" class="mini-btn active-mini" title="Показати на карті планові та аварійні роботи 1562 по Харківобленерго">🛠️ 1562 (<span id="map-1562-cnt">0</span>)</button>
+              <div id="map-city-meter" class="map-city-meter"></div>
+            </div>
           </div>
 
           <!-- 24h Time Scrubber & Timelapse Animation -->
@@ -269,7 +274,12 @@
         <div id="emergency-summary-card" class="emergency-summary"></div>
 
         <div class="alert-filter-row">
-          <input type="search" id="alert-search-input" placeholder="Фільтр за районом, населеним пунктом чи словом (напр. Берестин, ГАВ, обстріл)...">
+          <input type="search" id="alert-search-input" placeholder="Фільтр за вулицею, районом чи словом (напр. Науки, Москалівська, ГАВ, обстріл)...">
+        </div>
+
+        <div id="outages-1562-section" style="margin-bottom:20px">
+          <h3 class="sub-heading">🛠️ Планові та аварійні роботи 1562 · АТ «Харківобленерго» (<span id="cnt-1562">0</span>)</h3>
+          <div id="outages-1562-list" class="outages-1562-grid"></div>
         </div>
 
         <div class="alerts-layout">
