@@ -12,6 +12,7 @@
   const STORAGE_NOTIFY = 'svitlo_kharkiv_notify_v1';
   const STORAGE_FACTS = 'svitlo_kharkiv_facts_v1';
   const STORAGE_SEEN_TMR = 'svitlo_kharkiv_seen_tmr_v1';
+  const STORAGE_SEEN_ALERT = 'svitlo_kharkiv_seen_alert_v1';
   const SUBQUEUES = ['1.1', '1.2', '2.1', '2.2', '3.1', '3.2', '4.1', '4.2', '5.1', '5.2', '6.1', '6.2'];
   const LIVE_MIRROR_URL = 'https://raw.githubusercontent.com/yaroslav2901/OE_OUTAGE_DATA/main/data/Kharkivoblenerho.json';
 
@@ -667,13 +668,36 @@
       return;
     }
 
-    const activeAlertsCount = (em.alerts || []).filter((a) => a.date === getKyivNow().dateStr).length;
+    const alertsArr = em.alerts || [];
+    const latestAlert = alertsArr[0] || null;
+    const seenAlertId = localStorage.getItem(STORAGE_SEEN_ALERT) || '';
+    const hasUnreadAlert = Boolean(latestAlert && seenAlertId && latestAlert.id !== seenAlertId);
     const pill = $('#alerts-count-pill');
-    if (em.gavActive || activeAlertsCount > 0) {
-      pill.textContent = em.gavActive ? 'ГАВ!' : String(activeAlertsCount);
-      pill.classList.remove('hidden');
+    const alertsTabBtn = document.querySelector('[data-tab="alerts"]');
+
+    pill.classList.remove('hidden', 'pill-warn', 'pill-ok', 'pill-new');
+    if (em.gavActive) {
+      pill.classList.add('pill-warn');
+      pill.textContent = '🔴 ГАВ!';
+      if (alertsTabBtn) alertsTabBtn.title = `Діють аварійні відключення (ГАВ) від ${formatTimestamp(em.latestGav?.datetime)}`;
+    } else if (hasUnreadAlert) {
+      pill.classList.add('pill-new');
+      const shortDt = formatTimestamp(latestAlert.datetime).split(',')[0];
+      pill.textContent = `🆕 ${shortDt}`;
+      if (alertsTabBtn) alertsTabBtn.title = `Нове сповіщення: ${latestAlert.title}`;
     } else {
-      pill.classList.add('hidden');
+      pill.classList.add('pill-ok');
+      const lastDt = latestAlert ? formatTimestamp(latestAlert.datetime).split(',')[0] : 'немає';
+      pill.textContent = `🟢 ${lastDt}`;
+      if (alertsTabBtn) {
+        alertsTabBtn.title = latestAlert
+          ? `Аварійних зараз немає. Останнє: ${formatTimestamp(latestAlert.datetime)} — ${latestAlert.title}`
+          : 'Аварійних відключень зараз немає';
+      }
+      // First visit baseline so future new alerts trigger 🆕
+      if (latestAlert && !seenAlertId) {
+        localStorage.setItem(STORAGE_SEEN_ALERT, latestAlert.id);
+      }
     }
 
     banner.classList.remove('hidden', 'banner-gav', 'banner-ok');
@@ -2278,6 +2302,13 @@
     });
     $$('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${tabName}`));
     renderDayBar();
+    if (tabName === 'alerts') {
+      const latestAlert = state.schedule?.emergency?.alerts?.[0];
+      if (latestAlert?.id) {
+        localStorage.setItem(STORAGE_SEEN_ALERT, latestAlert.id);
+        renderGlobalBanner();
+      }
+    }
     if (tabName === 'map') {
       renderMapTab();
       setTimeout(() => state.leafletMap?.invalidateSize(), 60);

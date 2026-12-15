@@ -1,11 +1,10 @@
-﻿# Світло Харків — Windows System Tray Widget (HiDPI / Retina crisp, zero dependencies)
+﻿# Світло Харків — Windows System Tray Widget (HiDPI crisp, live mirror sync, multi-dashboard switcher)
 # Features:
-#  - Per-Monitor DPI Aware v2 + 4x supersampled tray icon (zero blur on 125%/150%/200% displays!)
-#  - Syncs your created favorites (including custom names, time offsets & MANUAL schedules)
-#    directly from the website via clipboard (#fav=... link)!
-#  - Exact same data sources as the website: GitHub Pages schedule.json + live OE_OUTAGE_DATA mirror
-#    + fast retry after Windows boot while Wi-Fi connects
-#  - Native Windows 11 rounded corners & drop shadow, zero flicker hover card with enlarged NOW slot
+#  - Per-Monitor DPI Aware v2 + 4x supersampled tray icon
+#  - Fixed live OE_OUTAGE_DATA mirror parser (exact 1-to-1 match with website even if GitHub cron lags)
+#  - Imports all your website dashboards (names, queues, time offsets & MANUAL schedules) via clipboard
+#    OR fallback paste dialog
+#  - Quick-switch dashboards directly from right-click root menu OR ◀ / ▶ arrows & scroll wheel on hover card!
 #  - Golden BELL icon 30 min before power OFF or ON (with red/green dot) until hovered (UPS-friendly)
 
 Add-Type -AssemblyName System.Windows.Forms
@@ -140,7 +139,6 @@ $WarnLeadMin = 30
 
 if (-not (Test-Path $ConfigDir)) { New-Item -ItemType Directory -Path $ConfigDir -Force | Out-Null }
 
-# Config holds fallback queue/offset + imported site favorites + selected favorite index (-1 = manual queue mode)
 $script:Config = [ordered]@{
     queue       = '2.1'
     offsetMin   = 0
@@ -155,11 +153,11 @@ if (Test-Path $ConfigFile) {
         if ($null -ne $loaded.offsetMin) { $script:Config.offsetMin = [int]$loaded.offsetMin }
         if ($null -ne $loaded.activeFavId) { $script:Config.activeFavId = [string]$loaded.activeFavId }
         if ($null -ne $loaded.favorites) {
-            $favList = @()
+            $favList = New-Object System.Collections.ArrayList
             foreach ($f in @($loaded.favorites)) {
-                $favList += $f
+                [void]$favList.Add($f)
             }
-            $script:Config.favorites = $favList
+            $script:Config.favorites = $favList.ToArray()
         }
     } catch {}
 }
@@ -200,30 +198,39 @@ function MinToTime([int]$m) {
 }
 
 function Normalize-Intervals($intervals) {
-    if ($null -eq $intervals) { return @() }
-    # Handle single-pair flattening edge case in PowerShell
-    if ($intervals -is [array] -and $intervals.Count -eq 2 -and ($intervals[0] -is [string]) -and ($intervals[1] -is [string])) {
-        return ,@($intervals[0], $intervals[1])
+    $list = New-Object System.Collections.ArrayList
+    if ($null -eq $intervals) { return ,($list.ToArray()) }
+
+    # Single flattened pair ["07:00","10:30"]
+    if (($intervals -is [System.Collections.IList]) -and $intervals.Count -eq 2 -and ($intervals[0] -is [string]) -and ($intervals[1] -is [string])) {
+        [void]$list.Add(@([string]$intervals[0], [string]$intervals[1]))
+        return ,($list.ToArray())
     }
-    $out = @()
+
     foreach ($pair in @($intervals)) {
-        if ($pair -is [array] -and $pair.Count -ge 2) {
-            $out += ,@([string]$pair[0], [string]$pair[1])
+        if (($pair -is [System.Collections.IList]) -and $pair.Count -ge 2) {
+            $s = [string]$pair[0]
+            $e = [string]$pair[1]
+            if ($s -match '^\d{1,2}:\d{2}$' -and $e -match '^\d{1,2}:\d{2}$') {
+                [void]$list.Add(@($s, $e))
+            }
         }
     }
-    return ,$out
+    return ,($list.ToArray())
 }
 
 function Shift-Intervals($intervals, [int]$offsetMin) {
     $norm = Normalize-Intervals $intervals
     if ($offsetMin -eq 0) { return ,$norm }
-    $out = @()
+    $list = New-Object System.Collections.ArrayList
     foreach ($pair in $norm) {
         $s = [Math]::Max(0, [Math]::Min(1440, (TimeToMin $pair[0]) + $offsetMin))
         $e = [Math]::Max(0, [Math]::Min(1440, (TimeToMin $pair[1]) + $offsetMin))
-        if ($e -gt $s) { $out += ,@((MinToTime $s), (MinToTime $e)) }
+        if ($e -gt $s) {
+            [void]$list.Add(@((MinToTime $s), (MinToTime $e)))
+        }
     }
-    return ,$out
+    return ,($list.ToArray())
 }
 
 function Build-48Slots($intervals) {
@@ -256,50 +263,60 @@ function New-RoundedRectPath([float]$x, [float]$y, [float]$w, [float]$h, [float]
     return $path
 }
 
+# Fixed PowerShell 5.1 safe parser for OE_OUTAGE_DATA 24h object (using ArrayList — zero operator precedence traps!)
 function Convert-MirrorQueueHours($hoursObj) {
-    $raw = @()
+    $raw = New-Object System.Collections.ArrayList
     for ($h = 1; $h -le 24; $h++) {
         $prop = $hoursObj.PSObject.Properties[[string]$h]
         if (-not $prop) { continue }
         $st = [string]$prop.Value
-        $hh = $h - 1
-        if ($st -eq 'no')     { $raw += ,@($hh * 60, ($hh + 1) * 60) }
-        elseif ($st -eq 'first')  { $raw += ,@($hh * 60, $hh * 60 + 30) }
-        elseif ($st -eq 'second') { $raw += ,@($hh * 60 + 30, ($hh + 1) * 60) }
+        [int]$hh = $h - 1
+        [int]$m0 = $hh * 60
+        [int]$mHalf = $m0 + 30
+        [int]$m1 = ($hh + 1) * 60
+        if ($st -eq 'no')         { [void]$raw.Add(@($m0, $m1)) }
+        elseif ($st -eq 'first')  { [void]$raw.Add(@($m0, $mHalf)) }
+        elseif ($st -eq 'second') { [void]$raw.Add(@($mHalf, $m1)) }
     }
     if ($raw.Count -eq 0) { return ,@() }
+
     $merged = New-Object System.Collections.ArrayList
     foreach ($seg in $raw) {
         if ($merged.Count -gt 0 -and $seg[0] -le $merged[$merged.Count - 1][1]) {
             $merged[$merged.Count - 1][1] = [Math]::Max($merged[$merged.Count - 1][1], $seg[1])
         } else {
-            [void]$merged.Add(@($seg[0], $seg[1]))
+            [void]$merged.Add(@([int]$seg[0], [int]$seg[1]))
         }
     }
-    $out = @()
+
+    $out = New-Object System.Collections.ArrayList
     foreach ($seg in $merged) {
-        $out += ,@((MinToTime $seg[0]), (MinToTime $seg[1]))
+        [void]$out.Add(@((MinToTime $seg[0]), (MinToTime $seg[1])))
     }
-    return ,$out
+    return ,($out.ToArray())
 }
 
 function Merge-MirrorSchedule {
     try {
         $wc = New-Object System.Net.WebClient
         $wc.Encoding = [System.Text.Encoding]::UTF8
-        $wc.Headers.Add('User-Agent', 'SvitloKharkivTray/3.1')
+        $wc.Headers.Add('User-Agent', 'SvitloKharkivTray/3.2')
         $raw = $wc.DownloadString("$MirrorJson?t=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())")
         $mirror = $raw | ConvertFrom-Json
         if (-not $mirror.fact -or -not $mirror.fact.data) { return $false }
 
         if ($null -eq $script:Schedule) {
-            $script:Schedule = [PSCustomObject]@{ days = [PSCustomObject]@{}; emergency = [PSCustomObject]@{ gavActive = $false } }
+            $script:Schedule = [PSCustomObject]@{
+                days = [PSCustomObject]@{}
+                emergency = [PSCustomObject]@{ gavActive = $false }
+            }
         }
         $tz = [System.TimeZoneInfo]::FindSystemTimeZoneById('FLE Standard Time')
-        $epoch = [DateTime]::new(1970, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+        $epoch = New-Object DateTime(1970, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+        $mergedAny = $false
 
         foreach ($prop in $mirror.fact.data.PSObject.Properties) {
-            $ts = [long]$prop.Name
+            [long]$ts = [long]$prop.Name
             $dtKyiv = [System.TimeZoneInfo]::ConvertTimeFromUtc($epoch.AddSeconds($ts), $tz)
             $dayKey = $dtKyiv.ToString('yyyy-MM-dd')
             if (-not $script:Schedule.days.PSObject.Properties[$dayKey]) {
@@ -314,9 +331,14 @@ function Merge-MirrorSchedule {
                 }
                 $dayEntry = [PSCustomObject]@{ date = $dayKey; queues = [PSCustomObject]$qObj }
                 $script:Schedule.days | Add-Member -MemberType NoteProperty -Name $dayKey -Value $dayEntry -Force
+                $mergedAny = $true
             }
         }
-        return $true
+
+        if ($mergedAny) {
+            try { $script:Schedule | ConvertTo-Json -Depth 8 | Set-Content -Path $CacheFile -Encoding UTF8 } catch {}
+        }
+        return $mergedAny
     } catch {
         return $false
     }
@@ -324,18 +346,18 @@ function Merge-MirrorSchedule {
 
 function Fetch-Schedule {
     $todayKey = (Get-KyivNow).ToString('yyyy-MM-dd')
+    $tmrKey   = (Get-KyivNow).AddDays(1).ToString('yyyy-MM-dd')
     $loadedRemote = $false
 
     try {
         $wc = New-Object System.Net.WebClient
         $wc.Encoding = [System.Text.Encoding]::UTF8
-        $wc.Headers.Add('User-Agent', 'SvitloKharkivTray/3.1')
+        $wc.Headers.Add('User-Agent', 'SvitloKharkivTray/3.2')
         $raw = $wc.DownloadString("$RemoteJson?t=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())")
         $script:Schedule = $raw | ConvertFrom-Json
         $raw | Set-Content -Path $CacheFile -Encoding UTF8
         $loadedRemote = $true
     } catch {
-        # Offline fallback: prefer our fresh AppData cache over repo static file
         foreach ($fallback in @($CacheFile, $LocalJson)) {
             if (Test-Path $fallback) {
                 try {
@@ -346,8 +368,6 @@ function Fetch-Schedule {
         }
     }
 
-    # Always merge live OE_OUTAGE_DATA mirror if today/tomorrow is missing (exact match with website!)
-    $tmrKey = (Get-KyivNow).AddDays(1).ToString('yyyy-MM-dd')
     $hasToday = ($script:Schedule -and $script:Schedule.days -and $script:Schedule.days.PSObject.Properties[$todayKey])
     $hasTmr   = ($script:Schedule -and $script:Schedule.days -and $script:Schedule.days.PSObject.Properties[$tmrKey])
     if (-not $hasToday -or -not $hasTmr) {
@@ -367,23 +387,68 @@ function Get-ActiveFavorite {
     return $null
 }
 
-# Import favorites directly from website share URL (#fav=...) in clipboard!
-function Import-FavoritesFromClipboard {
-    try {
-        $clip = [System.Windows.Forms.Clipboard]::GetText()
-    } catch {
-        $clip = ''
+function Cycle-ActiveFavorite([int]$delta) {
+    $favs = @($script:Config.favorites)
+    if ($favs.Count -lt 2) { return }
+    $curIdx = -1
+    for ($i = 0; $i -lt $favs.Count; $i++) {
+        if ([string]$favs[$i].id -eq [string]$script:Config.activeFavId) { $curIdx = $i; break }
     }
-    if (-not $clip -or ($clip -notmatch '#fav=([A-Za-z0-9\-_]+)')) {
-        $notifyIcon.ShowBalloonTip(
-            6000,
-            'Світло Харків — Імпорт',
-            'У буфері немає посилання #fav=... Спочатку натисніть на сайті кнопку «📱 Телефон / 🖥️ Трей»!',
-            [System.Windows.Forms.ToolTipIcon]::Info
-        )
-        return $false
-    }
+    if ($curIdx -eq -1) { $nextIdx = 0 }
+    else { $nextIdx = ($curIdx + $delta + $favs.Count) % $favs.Count }
+    $script:Config.activeFavId = [string]$favs[$nextIdx].id
+    Save-Config
+    Rebuild-DashboardMenu
+    Update-TrayUI
+    if ($popupForm.Visible) { $popupForm.Invalidate() }
+}
 
+function Show-PasteLinkDialog {
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = 'Імпорт дашбордів із сайту Світло Харків'
+    $dlg.Size = New-Object System.Drawing.Size(480, 175)
+    $dlg.StartPosition = 'CenterScreen'
+    $dlg.FormBorderStyle = 'FixedDialog'
+    $dlg.MaximizeBox = $false
+    $dlg.MinimizeBox = $false
+    $dlg.TopMost = $true
+
+    $lbl = New-Object System.Windows.Forms.Label
+    $lbl.Text = 'Натисніть на сайті «📱 Телефон / 🖥️ Трей», а потім вставте сюди посилання (#fav=...):'
+    $lbl.Location = New-Object System.Drawing.Point(14, 14)
+    $lbl.Size = New-Object System.Drawing.Size(440, 34)
+    $dlg.Controls.Add($lbl)
+
+    $tb = New-Object System.Windows.Forms.TextBox
+    $tb.Location = New-Object System.Drawing.Point(14, 52)
+    $tb.Size = New-Object System.Drawing.Size(436, 26)
+    $dlg.Controls.Add($tb)
+
+    $okBtn = New-Object System.Windows.Forms.Button
+    $okBtn.Text = 'Імпортувати'
+    $okBtn.DialogResult = [System.Windows.Forms.DialogResult]::OK
+    $okBtn.Location = New-Object System.Drawing.Point(270, 94)
+    $okBtn.Size = New-Object System.Drawing.Size(92, 30)
+    $dlg.AcceptButton = $okBtn
+    $dlg.Controls.Add($okBtn)
+
+    $cancelBtn = New-Object System.Windows.Forms.Button
+    $cancelBtn.Text = 'Скасувати'
+    $cancelBtn.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+    $cancelBtn.Location = New-Object System.Drawing.Point(368, 94)
+    $cancelBtn.Size = New-Object System.Drawing.Size(82, 30)
+    $dlg.CancelButton = $cancelBtn
+    $dlg.Controls.Add($cancelBtn)
+
+    $res = $dlg.ShowDialog()
+    $val = $tb.Text
+    $dlg.Dispose()
+    if ($res -eq [System.Windows.Forms.DialogResult]::OK) { return $val }
+    return ''
+}
+
+function Import-FavoritesFromText([string]$text) {
+    if (-not $text -or ($text -notmatch '#fav=([A-Za-z0-9\-_]+)')) { return $false }
     try {
         $b64 = $Matches[1].Replace('-', '+').Replace('_', '/')
         $pad = $b64.Length % 4
@@ -392,7 +457,7 @@ function Import-FavoritesFromClipboard {
         $jsonStr = [System.Text.Encoding]::UTF8.GetString($bytes)
         $items = $jsonStr | ConvertFrom-Json
 
-        $imported = @()
+        $imported = New-Object System.Collections.ArrayList
         $idx = 0
         foreach ($it in @($items)) {
             if ($idx -ge 5) { break }
@@ -402,7 +467,7 @@ function Import-FavoritesFromClipboard {
             $off = if ($null -ne $it.o) { [int]$it.o } else { 0 }
             $ci = if ($isManual -and $it.ci) { Normalize-Intervals $it.ci } else { @() }
             $name = if ($it.n) { [string]$it.n } elseif ($isManual) { "Мій графік $idx" } else { "Черга $q" }
-            $imported += [PSCustomObject]@{
+            [void]$imported.Add([PSCustomObject]@{
                 id              = "site-$idx"
                 name            = $name
                 address         = if ($it.a) { [string]$it.a } else { '' }
@@ -410,31 +475,50 @@ function Import-FavoritesFromClipboard {
                 queue           = $q
                 offsetMin       = $off
                 customIntervals = $ci
-            }
+            })
         }
 
         if ($imported.Count -eq 0) { return $false }
-        $script:Config.favorites = $imported
-        $script:Config.activeFavId = $imported[0].id
+        $script:Config.favorites = $imported.ToArray()
+        $script:Config.activeFavId = [string]$imported[0].id
         Save-Config
-        Rebuild-FavoritesSubmenu
+        Rebuild-DashboardMenu
         Update-TrayUI
         $notifyIcon.ShowBalloonTip(
             6000,
-            '✅ Адреси імпортовано з сайту!',
-            "Додано $($imported.Count) шт. Активна: $($imported[0].name). Перемикайте через ПКМ → «⭐ Мої адреси».",
+            '✅ Дашборди імпортовано!',
+            "Завантажено $($imported.Count) шт. Активний: $($imported[0].name). Перемикайте у меню ПКМ або стрілками ◀ ▶ на картці.",
             [System.Windows.Forms.ToolTipIcon]::Info
         )
         return $true
     } catch {
+        return $false
+    }
+}
+
+function Import-FavoritesInteractive {
+    $clip = ''
+    try { $clip = Get-Clipboard -Raw -ErrorAction SilentlyContinue } catch {}
+    if (-not $clip) {
+        try { $clip = [System.Windows.Forms.Clipboard]::GetText() } catch {}
+    }
+
+    if ($clip -and ($clip -match '#fav=([A-Za-z0-9\-_]+)')) {
+        if (Import-FavoritesFromText $clip) { return $true }
+    }
+
+    # Fallback: clean paste dialog if clipboard doesn't currently hold #fav=...
+    $pasted = Show-PasteLinkDialog
+    if ($pasted) {
+        if (Import-FavoritesFromText $pasted) { return $true }
         $notifyIcon.ShowBalloonTip(
             6000,
             'Помилка імпорту',
-            'Не вдалося розпізнати посилання з буфера. Скопіюйте його ще раз кнопкою «📱 Телефон / 🖥️ Трей».',
-            [System.Windows.Forms.ToolTipIcon]::Error
+            'Посилання не містить #fav=... Натисніть на сайті «📱 Телефон / 🖥️ Трей» і скопіюйте ще раз.',
+            [System.Windows.Forms.ToolTipIcon]::Warning
         )
-        return $false
     }
+    return $false
 }
 
 function Convert-HiResBitmapToTrayIcon([System.Drawing.Bitmap]$hiBmp) {
@@ -543,7 +627,7 @@ function Get-LiveState {
     $displayTitle = if ($null -ne $fav) { [string]$fav.name } else { "Черга $q" }
     $iconLabel = if ($isManual) { 'Р' } else { $q }
     $pillLabel = if ($isManual) { $displayTitle } elseif ($off -ne 0) { $sgn = if ($off -gt 0) { '+' } else { '' }; "$displayTitle ($q $sgn$off)" } elseif ($null -ne $fav) { "$displayTitle · $q" } else { "Черга $q" }
-    if ($pillLabel.Length -gt 24) { $pillLabel = $pillLabel.Substring(0, 23) + '…' }
+    if ($pillLabel.Length -gt 22) { $pillLabel = $pillLabel.Substring(0, 21) + '…' }
 
     $gavActive = $false
     if (-not $isManual -and $script:Schedule -and $script:Schedule.emergency -and $script:Schedule.emergency.gavActive) {
@@ -627,10 +711,10 @@ function Get-LiveState {
 }
 
 # =============================================================
-# Crisp HiDPI Hover Popup Card (logical 406x158 scaled by DPI!)
+# Crisp HiDPI Hover Popup Card + ◀ ▶ Dashboard Switcher!
 # =============================================================
-$LogicalW = 406
-$LogicalH = 158
+$LogicalW = 420
+$LogicalH = 162
 $popupForm = New-Object HoverPopupForm
 $popupForm.Size = New-Object System.Drawing.Size(
     [int][Math]::Round($LogicalW * $script:DpiScale),
@@ -653,6 +737,7 @@ $popupForm.Add_Paint({
     $w = [float]$LogicalW
     $h = [float]$LogicalH
     $st = $script:CurrentState
+    $favCount = @($script:Config.favorites).Count
 
     $rectAll = New-Object System.Drawing.RectangleF(0, 0, $w, $h)
     $bgGrad = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
@@ -699,15 +784,27 @@ $popupForm.Add_Paint({
     $sfCenter.Alignment = [System.Drawing.StringAlignment]::Center
     $sfCenter.LineAlignment = [System.Drawing.StringAlignment]::Center
 
-    # Row 1: Address/Queue pill + Crisp status text
+    # Row 1: Address/Queue pill + Status + optional ◀ ▶ dashboard switch arrows on top-right
     $pillText = if ($st) { $st.pillLabel } else { 'Світло' }
-    $pillW = [float][Math]::Min(165, [Math]::Max(68, ($g.MeasureString($pillText, $fBadge).Width + 16)))
+    $pillW = [float][Math]::Min(155, [Math]::Max(68, ($g.MeasureString($pillText, $fBadge).Width + 16)))
     $pillPath = New-RoundedRectPath 14 13 $pillW 22 11
     $pillBgColor = if ($st -and $st.isManual) { [System.Drawing.Color]::FromArgb(55, 168, 85, 247) } else { [System.Drawing.Color]::FromArgb(45, 245, 158, 11) }
     $pillBg = New-Object System.Drawing.SolidBrush $pillBgColor
     $pillTextBrush = if ($st -and $st.isManual) { $cPurple } else { $cAmber }
     $g.FillPath($pillBg, $pillPath)
     $g.DrawString($pillText, $fBadge, $pillTextBrush, (New-Object System.Drawing.RectangleF(14, 13, $pillW, 22)), $sfCenter)
+
+    $rightReserved = if ($favCount -ge 2) { 54 } else { 12 }
+    if ($favCount -ge 2) {
+        $navBg = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(40, 148, 163, 184))
+        $pPrev = New-RoundedRectPath ($w - 56) 13 20 22 6
+        $pNext = New-RoundedRectPath ($w - 32) 13 20 22 6
+        $g.FillPath($navBg, $pPrev)
+        $g.FillPath($navBg, $pNext)
+        $g.DrawString('◀', $fTick, $cText, (New-Object System.Drawing.RectangleF($w - 56, 13, 20, 22)), $sfCenter)
+        $g.DrawString('▶', $fTick, $cText, (New-Object System.Drawing.RectangleF($w - 32, 13, 20, 22)), $sfCenter)
+        $navBg.Dispose(); $pPrev.Dispose(); $pNext.Dispose()
+    }
 
     $leftTxt = ''
     if ($st -and $st.minsLeft -ge 0) {
@@ -719,7 +816,7 @@ $popupForm.Add_Paint({
     $statusLine = if ($st) { "$($st.text)$leftTxt" } else { 'Завантаження...' }
     if ($st -and $st.gav) { $statusLine = "ГАВ! $statusLine" }
     $statusX = 14 + $pillW + 8
-    $g.DrawString($statusLine, $fStatus, $statusBrush, (New-Object System.Drawing.RectangleF($statusX, 16, ($w - $statusX - 10), 20)))
+    $g.DrawString($statusLine, $fStatus, $statusBrush, (New-Object System.Drawing.RectangleF($statusX, 16, ($w - $statusX - $rightReserved - 6), 20)))
 
     $nowDt = if ($st -and $st.now) { $st.now } else { Get-KyivNow }
     $timeNowStr = $nowDt.ToString('HH:mm')
@@ -729,7 +826,7 @@ $popupForm.Add_Paint({
         $g.DrawString($upsMsg, $fSmall, $cAmber, 14, 39)
     }
 
-    # Row 2: Razor-sharp 24h Rounded Bar (48 slots) with enlarged NOW slot
+    # Row 2: 24h Rounded Bar (48 slots) with enlarged NOW slot
     $barX = 14.0
     $barY = if ($inWarn) { 74.0 } else { 65.0 }
     $barW = $w - 28.0
@@ -804,7 +901,31 @@ $popupForm.Add_Paint({
     $cGreen.Dispose(); $cGreenBar.Dispose(); $cRed.Dispose(); $cRedBar.Dispose(); $cDark.Dispose()
 })
 
-$popupForm.Add_Click({ Start-Process $SiteUrl })
+# Clicking ◀ / ▶ on the card cycles dashboards; clicking anywhere else opens the site!
+$popupForm.Add_MouseClick({
+    param($sender, $e)
+    $lx = $e.X / $script:DpiScale
+    $ly = $e.Y / $script:DpiScale
+    if (@($script:Config.favorites).Count -ge 2 -and $ly -le 42) {
+        if ($lx -ge ($LogicalW - 60) -and $lx -lt ($LogicalW - 34)) {
+            Cycle-ActiveFavorite -1
+            return
+        }
+        if ($lx -ge ($LogicalW - 34)) {
+            Cycle-ActiveFavorite 1
+            return
+        }
+    }
+    Start-Process $SiteUrl
+})
+
+# Scroll wheel over the hover card also flips between imported dashboards!
+$popupForm.Add_MouseWheel({
+    param($sender, $e)
+    if (@($script:Config.favorites).Count -ge 2) {
+        if ($e.Delta -gt 0) { Cycle-ActiveFavorite -1 } else { Cycle-ActiveFavorite 1 }
+    }
+})
 
 function Show-HoverPopup {
     if ($popupForm.Visible) { return }
@@ -837,7 +958,7 @@ function Toggle-Startup {
 }
 
 # =============================================================
-# Tray Icon & Context Menu (with Site Favorites Sync!)
+# Tray Icon & Root-Level Dashboard Menu
 # =============================================================
 $notifyIcon = New-Object System.Windows.Forms.NotifyIcon
 $notifyIcon.Visible = $true
@@ -847,42 +968,21 @@ $miStatus    = $menu.Items.Add('Завантаження...')
 $miStatus.Enabled = $false
 $miSchedule  = $menu.Items.Add('Сьогодні: —')
 $miSchedule.Enabled = $false
-$menu.Items.Add('-') | Out-Null
+$sepAfterHeader = New-Object System.Windows.Forms.ToolStripSeparator
+$menu.Items.Add($sepAfterHeader) | Out-Null
 
-# Submenu: My Created Addresses from Website (including Manual Schedules!)
-$miFavs = New-Object System.Windows.Forms.ToolStripMenuItem '⭐ Мої адреси (з сайту)'
-$menu.Items.Add($miFavs) | Out-Null
+# Dynamic root-level dashboard items container (tracked so we can rebuild cleanly)
+$script:DynamicFavMenuItems = New-Object System.Collections.ArrayList
 
-function Rebuild-FavoritesSubmenu {
-    $miFavs.DropDownItems.Clear()
-    $favs = @($script:Config.favorites)
-    if ($favs.Count -gt 0) {
-        foreach ($f in $favs) {
-            $tag = if ([string]$f.mode -eq 'manual') { 'Ручний' } else {
-                $of = [int]$f.offsetMin
-                if ($of -ne 0) { "Черга $($f.queue), $(if($of -gt 0){"+$of"}else{"$of"}) хв" } else { "Черга $($f.queue)" }
-            }
-            $item = New-Object System.Windows.Forms.ToolStripMenuItem "$($f.name) ($tag)"
-            $item.Tag = [string]$f.id
-            $item.Checked = ([string]$script:Config.activeFavId -eq [string]$f.id)
-            $item.Add_Click({
-                $script:Config.activeFavId = [string]$this.Tag
-                Save-Config
-                Rebuild-FavoritesSubmenu
-                Update-TrayUI
-            })
-            $miFavs.DropDownItems.Add($item) | Out-Null
-        }
-        $miFavs.DropDownItems.Add('-') | Out-Null
-    }
+$miImportRoot = New-Object System.Windows.Forms.ToolStripMenuItem '📥 Імпортувати дашборди з сайту…'
+$miImportRoot.Add_Click({ Import-FavoritesInteractive | Out-Null })
+$menu.Items.Add($miImportRoot) | Out-Null
 
-    $miImport = New-Object System.Windows.Forms.ToolStripMenuItem '📥 Імпортувати адреси з сайту (з буфера)'
-    $miImport.Add_Click({ Import-FavoritesFromClipboard | Out-Null })
-    $miFavs.DropDownItems.Add($miImport) | Out-Null
-}
+$sepAfterFavs = New-Object System.Windows.Forms.ToolStripSeparator
+$menu.Items.Add($sepAfterFavs) | Out-Null
 
-# Queue submenu (switches back to direct queue mode)
-$miQueue = New-Object System.Windows.Forms.ToolStripMenuItem 'Оберіть чергу (1.1 – 6.2)'
+# Queue submenu
+$miQueue = New-Object System.Windows.Forms.ToolStripMenuItem 'Оберіть чергу вручну (1.1 – 6.2)'
 $queueItems = @{}
 foreach ($sq in $Subqueues) {
     $item = New-Object System.Windows.Forms.ToolStripMenuItem "Черга $sq"
@@ -891,7 +991,7 @@ foreach ($sq in $Subqueues) {
         $script:Config.activeFavId = ''
         $script:Config.queue = $this.Tag
         Save-Config
-        Rebuild-FavoritesSubmenu
+        Rebuild-DashboardMenu
         Update-TrayUI
     })
     $miQueue.DropDownItems.Add($item) | Out-Null
@@ -948,6 +1048,34 @@ $miExit.Add_Click({
     if ($script:LastIconHandle -ne [IntPtr]::Zero) { [WinNative]::DestroyIcon($script:LastIconHandle) | Out-Null }
     [System.Windows.Forms.Application]::Exit()
 })
+
+function Rebuild-DashboardMenu {
+    foreach ($old in $script:DynamicFavMenuItems) {
+        $menu.Items.Remove($old)
+    }
+    $script:DynamicFavMenuItems.Clear()
+
+    $insertAt = $menu.Items.IndexOf($miImportRoot)
+    $favs = @($script:Config.favorites)
+    foreach ($f in $favs) {
+        $tag = if ([string]$f.mode -eq 'manual') { 'Ручний' } else {
+            $of = [int]$f.offsetMin
+            if ($of -ne 0) { "Черга $($f.queue), $(if($of -gt 0){"+$of"}else{"$of"}) хв" } else { "Черга $($f.queue)" }
+        }
+        $item = New-Object System.Windows.Forms.ToolStripMenuItem "⭐ $($f.name) ($tag)"
+        $item.Tag = [string]$f.id
+        $item.Checked = ([string]$script:Config.activeFavId -eq [string]$f.id)
+        $item.Add_Click({
+            $script:Config.activeFavId = [string]$this.Tag
+            Save-Config
+            Rebuild-DashboardMenu
+            Update-TrayUI
+        })
+        $menu.Items.Insert($insertAt, $item)
+        [void]$script:DynamicFavMenuItems.Add($item)
+        $insertAt++
+    }
+}
 
 $notifyIcon.ContextMenuStrip = $menu
 $notifyIcon.Add_DoubleClick({ Start-Process $SiteUrl })
@@ -1041,11 +1169,11 @@ function Update-TrayUI {
 }
 
 # Initial load
-Rebuild-FavoritesSubmenu
+Rebuild-DashboardMenu
 Fetch-Schedule | Out-Null
 Update-TrayUI
 
-# Fast startup retry timer: if PC just booted before Wi-Fi connected, retry every 15s until today's data loads!
+# Fast startup retry timer while Wi-Fi connects after Windows boot
 $bootRetryTimer = New-Object System.Windows.Forms.Timer
 $bootRetryTimer.Interval = 15000
 $bootRetryTimer.Add_Tick({

@@ -61,7 +61,7 @@
       </button>
       <button class="tab-btn" data-tab="alerts" role="tab" aria-selected="false">
         <span>🚨 Аварійні</span>
-        <span id="alerts-count-pill" class="pill pill-warn hidden">0</span>
+        <span id="alerts-count-pill" class="pill pill-ok hidden">🟢 —</span>
       </button>
     </nav>
 
@@ -307,6 +307,23 @@
         <input type="hidden" id="fav-edit-id">
         <input type="hidden" id="fav-mode" value="queue">
 
+        <!-- Top Identity Block: Pictograms + Name right at the top for instant rename -->
+        <div class="modal-identity-card">
+          <div class="emoji-picker" id="emoji-picker" aria-label="Оберіть піктограму">
+            <button type="button" class="emoji-opt active" data-emoji="🏠" title="Дім">🏠</button>
+            <button type="button" class="emoji-opt" data-emoji="💼" title="Робота">💼</button>
+            <button type="button" class="emoji-opt" data-emoji="👪" title="Батьки / сім'я">👪</button>
+            <button type="button" class="emoji-opt" data-emoji="🏢" title="Офіс">🏢</button>
+            <button type="button" class="emoji-opt" data-emoji="🚗" title="Гараж / авто">🚗</button>
+            <button type="button" class="emoji-opt" data-emoji="⚡" title="Черга">⚡</button>
+            <button type="button" class="emoji-opt" data-emoji="📍" title="Локація">📍</button>
+          </div>
+          <label class="field" style="margin-top:8px">
+            <span>Назва дашборду (можна ввести свою або залишити порожнім)</span>
+            <input type="text" id="fav-name" maxlength="40" autocomplete="off" placeholder="Наприклад: Дім, Робота, Батьки...">
+          </label>
+        </div>
+
         <!-- Mode Switcher: Queue vs Manual Custom Schedule -->
         <div class="mode-switcher" role="tablist" aria-label="Режим графіка">
           <button type="button" class="mode-btn active" data-mode="queue">⚡ За чергою (авто)</button>
@@ -367,24 +384,6 @@
             <div id="manual-summary" class="muted"></div>
           </div>
         </div>
-
-        <label class="field">
-          <span>Назва (необов'язково — якщо порожньо, підпишемо автоматично)</span>
-          <input type="text" id="fav-name" maxlength="40" placeholder="Наприклад: Дім, Робота або залиште порожнім">
-        </label>
-
-        <label class="field">
-          <span>Іконка</span>
-          <div class="emoji-picker" id="emoji-picker">
-            <button type="button" class="emoji-opt active" data-emoji="⚡">⚡</button>
-            <button type="button" class="emoji-opt" data-emoji="🏠">🏠</button>
-            <button type="button" class="emoji-opt" data-emoji="💼">💼</button>
-            <button type="button" class="emoji-opt" data-emoji="👪">👪</button>
-            <button type="button" class="emoji-opt" data-emoji="🏢">🏢</button>
-            <button type="button" class="emoji-opt" data-emoji="🚗">🚗</button>
-            <button type="button" class="emoji-opt" data-emoji="📍">📍</button>
-          </div>
-        </label>
 
         <div class="modal-hint muted">
           Не знаєте свою підчергу?

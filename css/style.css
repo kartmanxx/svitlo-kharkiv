@@ -272,6 +272,41 @@ a:hover {
 .pill-warn {
   background: var(--off);
   color: #fff;
+  animation: pulse-pill 1.8s infinite;
+}
+
+.pill-ok {
+  background: var(--on-bg);
+  color: #34d399;
+  border: 1px solid var(--on-border);
+}
+
+[data-theme="light"] .pill-ok {
+  color: #059669;
+}
+
+.tab-btn.active .pill-ok {
+  background: rgba(16, 185, 129, 0.25);
+  color: #ecfdf5;
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+.pill-new {
+  background: var(--warn);
+  color: #fff;
+  animation: pulse-pill 1.6s infinite;
+}
+
+@keyframes pulse-pill {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.45); }
+  50% { box-shadow: 0 0 0 5px rgba(239, 68, 68, 0); }
+}
+
+.modal-identity-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 11px 12px;
 }
 
 /* Day Switcher */
