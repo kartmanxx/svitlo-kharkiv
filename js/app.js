@@ -2866,11 +2866,19 @@
       applyTheme(cur === 'dark' ? 'light' : 'dark');
     });
 
-    // Modal events
+    // Modal events — only close on backdrop click if pointerdown ALSO started on the backdrop
+    // (prevents closing the modal when dragging mouse outside the box to select text inside an input!)
     $('#btn-close-modal').addEventListener('click', closeFavModal);
     $('#btn-cancel-modal').addEventListener('click', closeFavModal);
+    let modalDownOnBackdrop = false;
+    $('#fav-modal').addEventListener('pointerdown', (e) => {
+      modalDownOnBackdrop = e.target.id === 'fav-modal';
+    });
     $('#fav-modal').addEventListener('click', (e) => {
-      if (e.target.id === 'fav-modal') closeFavModal();
+      if (modalDownOnBackdrop && e.target.id === 'fav-modal') {
+        closeFavModal();
+      }
+      modalDownOnBackdrop = false;
     });
     $('#fav-address').addEventListener('input', () => {
       if (!$('#fav-edit-id').value) state.modalManualQueuePicked = false;

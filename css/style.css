@@ -881,6 +881,11 @@ a:hover {
   }
 }
 
+#address-search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
 .clear-btn {
   position: absolute;
   right: 10px;

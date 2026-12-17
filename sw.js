@@ -1,4 +1,4 @@
-const CACHE_NAME = 'svitlo-kharkiv-v18';
+const CACHE_NAME = 'svitlo-kharkiv-v19';
 const STATIC_ASSETS = [
   './',
   './index.html',
