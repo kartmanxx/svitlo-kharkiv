@@ -827,8 +827,16 @@ a:hover {
   pointer-events: none;
 }
 
+.search-row-grid {
+  display: grid;
+  grid-template-columns: 1fr 132px;
+  gap: 8px;
+  align-items: stretch;
+}
+
 #address-search-input,
-#alert-search-input {
+#alert-search-input,
+#search-house-input {
   width: 100%;
   padding: 13px 42px;
   border-radius: 13px;
@@ -840,14 +848,37 @@ a:hover {
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 
+#search-house-input {
+  padding: 13px 12px;
+  text-align: center;
+  font-weight: 600;
+}
+
 #alert-search-input {
   padding: 11px 14px;
 }
 
 #address-search-input:focus,
-#alert-search-input:focus {
+#alert-search-input:focus,
+#search-house-input:focus {
   border-color: var(--primary);
   box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+}
+
+.modal-addr-grid {
+  display: grid;
+  grid-template-columns: 1fr 110px;
+  gap: 8px;
+  align-items: end;
+}
+
+@media (max-width: 520px) {
+  .search-row-grid {
+    grid-template-columns: 1fr 104px;
+  }
+  .modal-addr-grid {
+    grid-template-columns: 1fr 94px;
+  }
 }
 
 .clear-btn {

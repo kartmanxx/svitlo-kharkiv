@@ -165,15 +165,25 @@
 
         <div class="search-box-wrap">
           <h3 class="sub-heading" style="margin-bottom:8px">🔎 Швидкий пошук по довідниках (область 2026–27 + архів вулиць м. Харкова 2024)</h3>
-          <div class="search-input-row">
-            <span class="search-icon" aria-hidden="true">🔎</span>
+          <div class="search-row-grid">
+            <div class="search-input-row">
+              <span class="search-icon" aria-hidden="true">🔎</span>
+              <input
+                type="search"
+                id="address-search-input"
+                placeholder="Вулиця, місто або район (напр. Гвардійців-Широнінців, Сумська, Пісочин)..."
+                autocomplete="off"
+              >
+              <button id="btn-clear-search" class="clear-btn hidden" aria-label="Очистити">✕</button>
+            </div>
             <input
-              type="search"
-              id="address-search-input"
-              placeholder="Введіть вулицю, будинок, місто або район (напр. Сумська, Люботин, Пісочин, Мерефа, Дафі)..."
+              type="text"
+              id="search-house-input"
+              maxlength="16"
               autocomplete="off"
+              placeholder="Буд. (52, 50А)"
+              aria-label="Номер будинку"
             >
-            <button id="btn-clear-search" class="clear-btn hidden" aria-label="Очистити">✕</button>
           </div>
           <div class="search-filters">
             <button class="filter-chip active" data-filter="all">Усі бази (<span id="cnt-all">0</span>)</button>
@@ -375,10 +385,16 @@
           <button type="button" class="mode-btn" data-mode="manual">🛠️ Ручний графік</button>
         </div>
 
-        <label class="field">
-          <span>Адреса / вулиця та будинок (необов'язково — підкажемо ймовірну чергу)</span>
-          <input type="text" id="fav-address" maxlength="120" autocomplete="off" placeholder="Наприклад: Полтавський шлях 120, Сумська 45, Пісочин...">
-        </label>
+        <div class="modal-addr-grid">
+          <label class="field">
+            <span>Вулиця / населений пункт (необов'язково)</span>
+            <input type="text" id="fav-address" maxlength="100" autocomplete="off" placeholder="Наприклад: Гвардійців-Широнінців, Сумська...">
+          </label>
+          <label class="field">
+            <span>Будинок</span>
+            <input type="text" id="fav-house" maxlength="16" autocomplete="off" placeholder="52, 50А">
+          </label>
+        </div>
 
         <!-- Mode A: Official Queue -->
         <div id="modal-queue-section" class="modal-section">

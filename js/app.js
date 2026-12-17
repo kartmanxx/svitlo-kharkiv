@@ -46,6 +46,7 @@
     activeTab: 'favorites',
     searchFilter: 'all',
     searchQuery: '',
+    searchHouse: '',
     alertQuery: '',
     notifyEnabled: false,
     notifiedKeys: new Set(),
@@ -71,12 +72,14 @@
   // Smart UK <-> RU phonetic & suffix normalizer for Kharkiv street/town search
   function normSearch(str) {
     let s = String(str ?? '')
+      .replace(/[\u200b-\u200d\ufeff]/g, '')
+      .replace(/\u00a0/g, ' ')
       .toLowerCase()
-      .replace(/[ііїы]/g, 'и')
+      .replace(/[iііїы]/g, 'и')
       .replace(/[єэё]/g, 'е')
       .replace(/[ґ]/g, 'г')
       .replace(/[ьъ'’ʼ`"]/g, '')
-      .replace(/[\-\/.,;:()]+/g, ' ')
+      .replace(/[\-–—\/.,;:()]+/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
 
@@ -97,6 +100,14 @@
       [/клочков/g, 'клочкив'],
       [/чугуев/g, 'чугуив'],
       [/лозова[яеюи]?/g, 'лозов'],
+      [/гварде[йи]?ц/g, 'гвардийц'],
+      [/гвардийц/g, 'гвардийц'],
+      [/широнинц/g, 'широнинц'],
+      [/юбиле[йи]?н/g, 'ювилейн'],
+      [/ювиле[йи]?н/g, 'ювилейн'],
+      [/тракторостроит/g, 'тракторобуд'],
+      [/защитник/g, 'захисник'],
+      [/валентинов/g, 'валентинив'],
     ];
     for (const [rx, rep] of aliases) s = s.replace(rx, rep);
 
@@ -109,9 +120,100 @@
           .replace(/(овая|овую|овой|овое|овые|овый|ова|ову|ове|ови)$/g, 'ов')
           .replace(/(евая|евую|евой|евое|евые|евый|ева|еву|еве|еви)$/g, 'ев')
           .replace(/(ная|ную|ной|ное|ные|ный|ний|на|ну|не|ни)$/g, 'н')
+          .replace(/(цев|цив)$/g, 'цив')
           .replace(/(ая|ую|ое|ие|ые|ий|ый)$/g, '');
       })
       .join(' ');
+  }
+
+  function normalizeHouseQuery(raw) {
+    return String(raw ?? '')
+      .replace(/[\u200b-\u200d\ufeff]/g, '')
+      .trim()
+      .replace(/^(?:буд\.?|б\.?|д\.?|дом\.?|№)\s*/i, '')
+      .replace(/\s+/g, '')
+      .replace(/–|—/g, '-')
+      .trim();
+  }
+
+  function splitAddressAndHouse(fullAddress) {
+    const raw = String(fullAddress || '').trim();
+    if (!raw) return { street: '', house: '' };
+    // Explicit ", буд. 52А" or ", д. 52" or ", №52"
+    const mExplicit = raw.match(/^(.*?)(?:,|\s)+(?:буд\.?|д\.?|дом\.?|№)\s*(\d[\dа-яіїєґa-z\/\-]*)$/i);
+    if (mExplicit) {
+      return { street: mExplicit[1].replace(/[,\s]+$/, '').trim(), house: mExplicit[2].trim() };
+    }
+    // Trailing house number like "Гвардійців-Широнінців, 52А" or "Сумська 45/1"
+    const mTrail = raw.match(/^(.*?)(?:,\s*|\s+)(\d+[а-яіїєґa-z]?(?:\/\d+[а-яіїєґa-z]?)?)$/i);
+    if (mTrail && mTrail[1].trim().length >= 3 && !/(?:серпня|травня|квітня|м-н|мкрн|район|р-н|черга)$/i.test(mTrail[1].trim())) {
+      return { street: mTrail[1].replace(/[,\s]+$/, '').trim(), house: mTrail[2].trim() };
+    }
+    return { street: raw, house: '' };
+  }
+
+  function combineAddressAndHouse(street, house) {
+    const s = String(street || '').trim();
+    const h = normalizeHouseQuery(house);
+    if (!s && !h) return '';
+    if (!h) return s;
+    if (!s) return `буд. ${h}`;
+    // Avoid duplicating house if user already typed it at the end of street
+    const rxDup = new RegExp(`(?:,|\\s|буд\\.?|д\\.?|№)\\s*${h.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+    if (rxDup.test(s)) return s;
+    return `${s}, буд. ${h}`;
+  }
+
+  function matchHouseInClause(clauseText, houseRaw) {
+    const hNorm = normalizeHouseQuery(houseRaw).toLowerCase().replace(/[iіії]/g, 'і');
+    if (!hNorm) return false;
+    const clause = String(clauseText || '').toLowerCase().replace(/[iіії]/g, 'і');
+    // 1. Exact house match (allowing optional hyphen before letter like 50-а vs 50а)
+    const compactH = hNorm.replace(/-/g, '');
+    const mParts = compactH.match(/^(\d+)([а-яіїєґa-z]?)(?:\/(\d+[а-яіїєґa-z]?))?$/i);
+    if (mParts) {
+      const num = mParts[1];
+      const letter = mParts[2] || '';
+      const slash = mParts[3] || '';
+      const escPart = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const body = slash
+        ? `${escPart(num)}${letter ? `\\-?${escPart(letter)}` : ''}\\/${escPart(slash)}`
+        : `${escPart(num)}${letter ? `\\-?${escPart(letter)}` : ''}`;
+      const rx = new RegExp(`(?:^|[\\s,;№:\\.\\(]|буд\\.?|д\\.?)${body}(?=$|[\\s,;\\)\\.]|\\/(?!\\d))`, 'i');
+      if (rx.test(clause)) return true;
+
+      // 2. Also match numeric ranges in PDF like "6-46" or "1-25а" when plain number entered
+      if (!slash) {
+        const nVal = Number(num);
+        const rangeRx = /(\d+)\s*-\s*(\d+)/g;
+        let rm;
+        while ((rm = rangeRx.exec(clause)) !== null) {
+          const a = Number(rm[1]);
+          const b = Number(rm[2]);
+          if (nVal >= a && nVal <= b && (b - a) <= 200) return true;
+        }
+      }
+      return false;
+    }
+    const rxFallback = new RegExp(`(?:^|[\\s,;№:\\.\\(])${hNorm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[\\s,;\\)\\.])`, 'i');
+    return rxFallback.test(clause);
+  }
+
+  function matchHouseOnStreet(entry, streetTokens, houseRaw) {
+    if (!houseRaw) return false;
+    const text = String(entry.a || '');
+    // Split multi-street entries by ";" so house numbers on another street in the same row don't false-match!
+    const clauses = text.split(';').map((c) => c.trim()).filter(Boolean);
+    if (clauses.length > 1 && streetTokens.length) {
+      const matchingClauses = clauses.filter((c) => {
+        const nc = normSearch(c);
+        return streetTokens.every((t) => nc.includes(t));
+      });
+      if (matchingClauses.length) {
+        return matchingClauses.some((c) => matchHouseInClause(c, houseRaw));
+      }
+    }
+    return matchHouseInClause(text, houseRaw);
   }
 
   function getKyivNow() {
@@ -1061,19 +1163,21 @@
 
   function highlightMatch(text, rawQuery) {
     const safe = esc(text);
-    const words = rawQuery
+    const words = String(rawQuery || '')
       .trim()
-      .split(/\s+/)
-      .filter((w) => w.length >= 2)
-      .slice(0, 5);
+      .split(/[\s\-–—,]+/)
+      .filter((w) => w.length >= 2 || /^\d+$/.test(w))
+      .slice(0, 6);
     if (!words.length) return safe;
     const pattern = words
       .map((w) =>
         w
           .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-          .replace(/[иіїыІЇЫ]/gi, '[иіїы]')
-          .replace(/[еєэёЄЭЁ]/gi, '[еєэё]')
-          .replace(/[гґҐ]/gi, '[гґ]')
+          .replace(/(?:цев|ців|цiв)$/i, 'ц\u0001в')
+          .replace(/[iиіїыІЇЫI]/gi, '[iиіїыІЇЫI]')
+          .replace(/[еєэёЄЭЁ]/gi, '[еєэёЄЭЁ]')
+          .replace(/[гґҐ]/gi, '[гґҐ]')
+          .replace(/\u0001/g, '[еіiи]')
       )
       .join('|');
     try {
@@ -1092,30 +1196,49 @@
     }
 
     const q = normSearch(state.searchQuery);
-    const tokens = q ? q.split(' ').filter(Boolean) : [];
-    const filtered = state.addresses.filter((e) => {
+    const allTokens = q ? q.split(' ').filter(Boolean) : [];
+    const explicitHouse = normalizeHouseQuery(state.searchHouse);
+    const inlineHouse = !explicitHouse ? allTokens.find((t) => /^\d+[а-яіїєґa-z]?$/i.test(t)) || '' : '';
+    const houseQuery = explicitHouse || inlineHouse;
+    const streetTokens = allTokens.filter((t) => !/^\d+[а-яіїєґa-z]?$/i.test(t) && !STOP_WORDS.has(t));
+
+    const streetFiltered = state.addresses.filter((e) => {
       if (state.searchFilter !== 'all' && e.src !== state.searchFilter) return false;
-      if (!tokens.length) return true;
-      return tokens.every((t) => e._norm.includes(t));
+      if (!streetTokens.length && !houseQuery) return true;
+      if (streetTokens.length && !streetTokens.every((t) => e._norm.includes(t))) return false;
+      return true;
     });
+
+    let exactHouseMatches = [];
+    if (houseQuery && streetFiltered.length) {
+      exactHouseMatches = streetFiltered.filter((e) => matchHouseOnStreet(e, streetTokens, houseQuery));
+    }
+
+    const hasExactHouse = exactHouseMatches.length > 0;
+    const filtered = hasExactHouse ? exactHouseMatches : streetFiltered;
+    const highlightQuery = [state.searchQuery.trim(), houseQuery].filter(Boolean).join(' ');
 
     const stats = $('#search-stats');
     const results = $('#search-results');
 
-    if (!tokens.length) {
-      stats.textContent = `Показано 25 із ${filtered.length} записів. Почніть вводити назву вулиці, міста, району або ТРЦ.`;
+    if (!streetTokens.length && !houseQuery) {
+      stats.textContent = `Показано 25 із ${filtered.length} записів. Введіть вулицю або населений пункт, а номер будинку — у сусіднє вікно.`;
+    } else if (hasExactHouse) {
+      stats.innerHTML = `🎯 <strong>Знайдено точний збіг із будинком №${esc(houseQuery)}</strong>: ${filtered.length} зап.`;
+    } else if (houseQuery && streetFiltered.length) {
+      stats.innerHTML = `💡 Будинку <strong>№${esc(houseQuery)}</strong> у PDF немає — показано всі записи для цієї вулиці (${filtered.length} зап.):`;
     } else {
       stats.textContent = `Знайдено збігів: ${filtered.length}${filtered.length > 60 ? ' (показано перші 60)' : ''}`;
     }
 
-    const slice = filtered.slice(0, tokens.length ? 60 : 25);
+    const slice = filtered.slice(0, streetTokens.length || houseQuery ? 60 : 25);
     if (!slice.length) {
       results.innerHTML = `
         <div class="empty-state">
           <div class="empty-state-icon">🤷</div>
-          <h3>За запитом «${esc(state.searchQuery)}» у PDF-довідниках нічого не знайдено</h3>
+          <h3>За запитом «${esc(highlightQuery)}» у PDF-довідниках нічого не знайдено</h3>
           <p class="muted" style="max-width:500px">
-            Спробуйте ввести лише основну частину назви вулиці (наприклад, <code>Сумськ</code>, <code>Науки</code>, <code>Полтав</code>) або перевірте точний будинок напряму на сайті «Харківобленерго».
+            Спробуйте ввести лише основну частину назви вулиці (наприклад, <code>Широнінц</code>, <code>Сумськ</code>, <code>Науки</code>) або перевірте точний будинок на сайті «Харківобленерго» чи Alerts.Energy.
           </p>
           <a href="https://www.oblenergo.kharkiv.ua/uk/gaoinfo" target="_blank" rel="noopener" class="btn btn-primary btn-sm">
             🌐 Перевірити будинок на oblenergo.kharkiv.ua
@@ -1151,7 +1274,7 @@
                 <strong>${esc(item.s)}</strong>
                 <span class="muted">стор. ${item.p}</span>
               </div>
-              <div class="result-address">${highlightMatch(item.a, state.searchQuery)}</div>
+              <div class="result-address">${highlightMatch(item.a, highlightQuery)}</div>
             </div>
             <div class="result-actions">
               ${qBadge}
@@ -1171,10 +1294,11 @@
         const item = slice[Number(btn.dataset.addIdx)];
         const q = btn.dataset.q;
         const shortAddr = item.a.length > 90 ? item.a.slice(0, 90) + '…' : item.a;
+        const baseStreet = state.searchQuery.trim() ? state.searchQuery.trim() : shortAddr;
         openFavModal({
           emoji: '🏠',
-          name: item.s.replace(/\s*\(.*\)/, '').slice(0, 32),
-          address: state.searchQuery.trim() ? `${item.s}, ${state.searchQuery.trim()}` : shortAddr,
+          name: state.searchQuery.trim() ? combineAddressAndHouse(state.searchQuery.trim(), houseQuery).slice(0, 36) : item.s.replace(/\s*\(.*\)/, '').slice(0, 32),
+          address: combineAddressAndHouse(baseStreet, houseQuery),
           queue: q,
           isNew: true,
         });
@@ -2198,14 +2322,15 @@
   function extractMatchSnippet(fullText, rawQuery) {
     const clean = String(fullText || '').trim();
     if (clean.length <= 105) return highlightMatch(clean, rawQuery);
-    const words = rawQuery
+    const words = String(rawQuery || '')
       .trim()
-      .split(/\s+/)
+      .split(/[\s\-–—,]+/)
       .filter((w) => w.length >= 3 && !/^\d/.test(w));
+    const cleanNorm = clean.toLowerCase().replace(/[iііїы]/g, 'и');
     let pos = -1;
     for (const w of words) {
-      const stem = w.slice(0, Math.min(w.length, 5)).toLowerCase();
-      const idx = clean.toLowerCase().indexOf(stem);
+      const stem = w.slice(0, Math.min(w.length, 5)).toLowerCase().replace(/[iііїы]/g, 'и');
+      const idx = cleanNorm.indexOf(stem);
       if (idx !== -1) {
         pos = idx;
         break;
@@ -2218,27 +2343,27 @@
     return highlightMatch(slice, rawQuery);
   }
 
-  function computeAddressSuggestions(rawInput) {
-    const trimmed = String(rawInput || '').trim();
+  function computeAddressSuggestions(rawStreet, rawHouse = '') {
+    const trimmed = String(rawStreet || '').trim();
+    const explicitHouse = normalizeHouseQuery(rawHouse);
     if (trimmed.length < 3 || !state.addresses.length) return null;
 
     const normFull = normSearch(trimmed);
     const allTokens = normFull.split(' ').filter(Boolean);
-    const houseTokens = allTokens.filter((t) => /^\d+[а-яa-z]?$/i.test(t));
-    const streetTokens = allTokens.filter((t) => t.length >= 3 && !/^\d+[а-яa-z]?$/i.test(t) && !STOP_WORDS.has(t));
+    const inlineHouse = !explicitHouse ? allTokens.find((t) => /^\d+[а-яіїєґa-z]?$/i.test(t)) || '' : '';
+    const houseQuery = explicitHouse || inlineHouse || null;
+    const streetTokens = allTokens.filter((t) => t.length >= 3 && !/^\d+[а-яіїєґa-z]?$/i.test(t) && !STOP_WORDS.has(t));
 
     if (!streetTokens.length) return null;
 
     const streetMatches = state.addresses.filter((e) => streetTokens.every((t) => e._norm.includes(t)));
     if (!streetMatches.length) {
-      return { found: 0, exactHouse: false, houseQuery: houseTokens[0] || null, ranked: [] };
+      return { found: 0, exactHouse: false, houseQuery, ranked: [] };
     }
 
     let exactHouseMatches = [];
-    if (houseTokens.length) {
-      const houseNum = houseTokens[0];
-      const houseRx = new RegExp(`(?:^|\\s|,|;|№|д\\.?|буд\\.?)\\s*${houseNum.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:$|\\s|,|;|\\/)`, 'i');
-      exactHouseMatches = streetMatches.filter((e) => houseRx.test(e.a));
+    if (houseQuery) {
+      exactHouseMatches = streetMatches.filter((e) => matchHouseOnStreet(e, streetTokens, houseQuery));
     }
 
     const exactHouse = exactHouseMatches.length > 0;
@@ -2288,8 +2413,8 @@
       found: pool.length,
       totalStreetFound: streetMatches.length,
       exactHouse,
-      houseQuery: houseTokens[0] || null,
-      rawQuery: trimmed,
+      houseQuery,
+      rawQuery: [trimmed, houseQuery || ''].filter(Boolean).join(' '),
       ranked,
     };
   }
@@ -2310,8 +2435,9 @@
 
   function updateModalAddressSuggestions(autoSelectTop = true) {
     const box = $('#addr-suggest-box');
-    const raw = $('#fav-address')?.value || '';
-    const res = computeAddressSuggestions(raw);
+    const rawStreet = $('#fav-address')?.value || '';
+    const rawHouse = $('#fav-house')?.value || '';
+    const res = computeAddressSuggestions(rawStreet, rawHouse);
 
     if (!res) {
       box.classList.add('hidden');
@@ -2556,7 +2682,9 @@
       : 'Додати чергу або адресу';
     $('#fav-edit-id').value = isEdit ? item.id : '';
     $('#fav-name').value = item?.name || '';
-    $('#fav-address').value = item?.address || '';
+    const splitAddr = splitAddressAndHouse(item?.address || '');
+    $('#fav-address').value = splitAddr.street;
+    if ($('#fav-house')) $('#fav-house').value = splitAddr.house;
     if ($('#fav-offset')) $('#fav-offset').value = String(item?.offsetMin || 0);
     selectModalEmoji(item?.emoji || (mode === 'manual' ? '🏠' : '⚡'));
     selectModalQueue(item?.queue && SUBQUEUES.includes(item.queue) ? item.queue : '1.1');
@@ -2748,6 +2876,10 @@
       if (!$('#fav-edit-id').value) state.modalManualQueuePicked = false;
       updateModalAddressSuggestions(true);
     });
+    $('#fav-house')?.addEventListener('input', () => {
+      if (!$('#fav-edit-id').value) state.modalManualQueuePicked = false;
+      updateModalAddressSuggestions(true);
+    });
     $$('#emoji-picker .emoji-opt').forEach((btn) =>
       btn.addEventListener('click', () => selectModalEmoji(btn.dataset.emoji))
     );
@@ -2761,7 +2893,9 @@
       if (mode === 'queue' && !SUBQUEUES.includes(queue)) return;
 
       const customIntervals = mode === 'manual' ? slotsToIntervals(state.manualSlots) : [];
-      const address = $('#fav-address').value.trim();
+      const streetVal = $('#fav-address').value.trim();
+      const houseVal = $('#fav-house')?.value.trim() || '';
+      const address = combineAddressAndHouse(streetVal, houseVal);
       const rawName = $('#fav-name').value.trim();
       const name = rawName || (address ? address.slice(0, 40) : (mode === 'manual' ? 'Мій графік' : `Черга ${queue}`));
 
@@ -2798,16 +2932,27 @@
 
     // Search events
     const searchInput = $('#address-search-input');
+    const searchHouseInput = $('#search-house-input');
     const clearBtn = $('#btn-clear-search');
+    const syncClearBtn = () => {
+      clearBtn.classList.toggle('hidden', !state.searchQuery && !state.searchHouse);
+    };
     searchInput.addEventListener('input', () => {
       state.searchQuery = searchInput.value;
-      clearBtn.classList.toggle('hidden', !state.searchQuery);
+      syncClearBtn();
+      renderSearch();
+    });
+    searchHouseInput?.addEventListener('input', () => {
+      state.searchHouse = searchHouseInput.value;
+      syncClearBtn();
       renderSearch();
     });
     clearBtn.addEventListener('click', () => {
       searchInput.value = '';
+      if (searchHouseInput) searchHouseInput.value = '';
       state.searchQuery = '';
-      clearBtn.classList.add('hidden');
+      state.searchHouse = '';
+      syncClearBtn();
       renderSearch();
       searchInput.focus();
     });
