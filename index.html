@@ -171,7 +171,7 @@
               <input
                 type="search"
                 id="address-search-input"
-                placeholder="Вулиця, місто або район (напр. Гвардійців-Широнінців, Сумська, Пісочин)..."
+                placeholder="Вулиця, місто або НП (напр. Дергачі, Чугуїв, Ч. Лозова, Гвардійців-Широнінців)..."
                 autocomplete="off"
               >
               <button id="btn-clear-search" class="clear-btn hidden" aria-label="Очистити">✕</button>
@@ -272,16 +272,24 @@
           <div id="kharkiv-map" class="kharkiv-map"></div>
         </div>
 
-        <!-- Compact Zone Picker under the Map (no wall of 40 cards by default!) -->
+        <!-- Compact Zone Picker & Instant Town/District Search under the Map -->
         <div class="map-picker-bar">
           <div class="map-picker-left">
-            <label for="map-zone-select" class="map-picker-label">📍 Обрати район / НП:</label>
-            <select id="map-zone-select" class="map-zone-select"></select>
+            <input
+              type="search"
+              id="map-zone-search"
+              class="map-zone-search"
+              autocomplete="off"
+              placeholder="🔎 Знайти НП чи район (Дергачі, Чугуїв, Ч. Лозова, Олексіївка)..."
+              aria-label="Пошук населеного пункту або району на карті"
+            >
+            <select id="map-zone-select" class="map-zone-select" aria-label="Обрати район або НП"></select>
           </div>
           <label class="map-check-label">
             <input type="checkbox" id="chk-map-show-all"> Показати всі списком (<span id="map-zones-count">0</span>)
           </label>
         </div>
+        <div id="map-zone-search-hits" class="map-search-hits hidden"></div>
 
         <div id="map-selected-zone-card"></div>
         <div id="map-zones-list" class="map-zones-grid hidden"></div>

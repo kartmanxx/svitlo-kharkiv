@@ -100,6 +100,24 @@
       [/клочков/g, 'клочкив'],
       [/чугуев/g, 'чугуив'],
       [/лозова[яеюи]?/g, 'лозов'],
+      [/\bч\s+лозов/g, 'черкаск лозов'],
+      [/черкасск/g, 'черкаск'],
+      [/безлюдов/g, 'безлюдив'],
+      [/богодухов/g, 'богодухив'],
+      [/солоницев/g, 'солоницив'],
+      [/кегичев/g, 'кегичив'],
+      [/волчан/g, 'вовчан'],
+      [/златопол/g, 'златопил'],
+      [/красноград/g, 'берестин'],
+      [/ольшан/g, 'вильшан'],
+      [/ольхов/g, 'вильхив'],
+      [/двуреч/g, 'дворич'],
+      [/данилов/g, 'данилив'],
+      [/покотилов/g, 'покотилив'],
+      [/барвенк/g, 'барвинк'],
+      [/малинов/g, 'малинив'],
+      [/зачепилов/g, 'зачепилив'],
+      [/печенег/g, 'печениг'],
       [/гварде[йи]?ц/g, 'гвардийц'],
       [/гвардийц/g, 'гвардийц'],
       [/широнинц/g, 'широнинц'],
@@ -117,8 +135,8 @@
         if (w.length < 4) return w;
         return w
           .replace(/(ская|скую|ской|ское|ские|ских|ский|ска|ску|скои|ске|ски|ський|ська|ське|ські|ського|ської)$/g, 'ск')
-          .replace(/(овая|овую|овой|овое|овые|овый|ова|ову|ове|ови)$/g, 'ов')
-          .replace(/(евая|евую|евой|евое|евые|евый|ева|еву|еве|еви)$/g, 'ев')
+          .replace(/(овая|овую|овой|овое|овые|овый|ова|ову|ове|ови|ово)$/g, 'ов')
+          .replace(/(евая|евую|евой|евое|евые|евый|ева|еву|еве|еви|ево)$/g, 'ев')
           .replace(/(ная|ную|ной|ное|ные|ный|ний|на|ну|не|ни)$/g, 'н')
           .replace(/(цев|цив)$/g, 'цив')
           .replace(/(ая|ую|ое|ие|ые|ий|ый)$/g, '');
@@ -745,12 +763,17 @@
       }
       if (mapRes && mapRes.ok) {
         const mapJson = await mapRes.json();
-        state.mapDistricts = mapJson.districts || [];
-        state.mapMicrodistricts = mapJson.microdistricts || [];
-        state.mapQuarters = mapJson.quarters || [];
-        state.mapSuburbs = mapJson.suburbs || mapJson.zones || [];
-        state.mapOblastRaions = mapJson.oblastRaions || [];
-        state.mapOblastTowns = mapJson.oblastTowns || [];
+        const tagNorm = (arr) =>
+          (arr || []).map((z) => ({
+            ...z,
+            _norm: normSearch(`${z.name || ''} ${z.short || ''} ${z.area || ''} ${z.raionName || ''}`),
+          }));
+        state.mapDistricts = tagNorm(mapJson.districts);
+        state.mapMicrodistricts = tagNorm(mapJson.microdistricts);
+        state.mapQuarters = tagNorm(mapJson.quarters);
+        state.mapSuburbs = tagNorm(mapJson.suburbs || mapJson.zones);
+        state.mapOblastRaions = tagNorm(mapJson.oblastRaions);
+        state.mapOblastTowns = tagNorm(mapJson.oblastTowns);
       }
 
       await tryMergeLiveMirror();
@@ -1187,6 +1210,113 @@
     }
   }
 
+  function findMatchingOblastZones(rawQuery) {
+    const qNorm = normSearch(rawQuery);
+    if (!qNorm || qNorm.length < 2) return [];
+    const tokens = qNorm.split(' ').filter((t) => t.length >= 2 && !STOP_WORDS.has(t));
+    if (!tokens.length) return [];
+
+    const scoreZone = (z) => {
+      const nameNorm = normSearch(`${z.name || ''} ${z.short || ''}`);
+      if (tokens.every((tok) => nameNorm.includes(tok))) {
+        return nameNorm.startsWith(tokens[0]) ? 0 : 1;
+      }
+      return 2;
+    };
+
+    const townHits = (state.mapOblastTowns || [])
+      .filter((t) => tokens.every((tok) => t._norm && t._norm.includes(tok)))
+      .sort((a, b) => scoreZone(a) - scoreZone(b) || (b.major ? 1 : 0) - (a.major ? 1 : 0))
+      .map((t) => ({ kind: 'town', zone: t }));
+
+    const raionHits = (state.mapOblastRaions || [])
+      .filter((r) => tokens.every((tok) => r._norm && r._norm.includes(tok)))
+      .sort((a, b) => scoreZone(a) - scoreZone(b))
+      .map((r) => ({ kind: 'raion', zone: r }));
+
+    return [...townHits, ...raionHits];
+  }
+
+  function jumpToMapZone(scope, zoneId, kind = 'town') {
+    state.mapScope = scope;
+    if (scope === 'oblast') {
+      state.mapOblastLayer = kind === 'raion' ? 'raions' : 'towns';
+      state.mapOblastRaionFilter = 'all';
+    } else if (kind === 'district') {
+      state.mapLayer = 'districts';
+    } else {
+      state.mapLayer = 'microdistricts';
+    }
+    state.selectedMapZoneId = zoneId;
+    switchTab('map');
+    renderMapTab(false);
+    setTimeout(() => {
+      state.leafletMap?.invalidateSize();
+      const activeItems = getActiveMapItems();
+      const zone = activeItems.find((x) => x.id === zoneId);
+      if (zone && state.leafletMap && zone._layer) {
+        if (zone._layer.getBounds) {
+          state.leafletMap.fitBounds(zone._layer.getBounds(), { padding: [30, 30], maxZoom: 12, animate: true });
+        } else {
+          state.leafletMap.setView([zone.lat, zone.lng], 12, { animate: true });
+        }
+        zone._layer.openPopup();
+      }
+      $('#kharkiv-map')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 90);
+  }
+
+  function renderMapZoneSearch(rawQuery) {
+    const host = $('#map-zone-search-hits');
+    if (!host) return;
+    const qNorm = normSearch(rawQuery);
+    const tokens = qNorm ? qNorm.split(' ').filter((t) => t.length >= 2 && !STOP_WORDS.has(t)) : [];
+    if (!tokens.length) {
+      host.classList.add('hidden');
+      host.innerHTML = '';
+      return;
+    }
+
+    const candidates = [
+      ...(state.mapOblastTowns || []).map((z) => ({ scope: 'oblast', kind: 'town', badge: '🌍', z })),
+      ...(state.mapMicrodistricts || []).map((z) => ({ scope: 'city', kind: 'micro', badge: '🏘️', z })),
+      ...(state.mapOblastRaions || []).map((z) => ({ scope: 'oblast', kind: 'raion', badge: '🏛️', z })),
+      ...(state.mapDistricts || []).map((z) => ({ scope: 'city', kind: 'district', badge: '🏛️', z })),
+    ];
+
+    const matches = candidates
+      .filter((c) => tokens.every((tok) => c.z._norm && c.z._norm.includes(tok)))
+      .slice(0, 8);
+
+    host.classList.remove('hidden');
+    if (!matches.length) {
+      host.innerHTML = `<span class="muted" style="font-size:0.8rem">На карті не знайдено «${esc(rawQuery.trim())}». Спробуйте назву міста чи мікрорайону (напр. Дергачі, Чугуїв, Ч. Лозова, Олексіївка).</span>`;
+      return;
+    }
+
+    host.innerHTML = matches
+      .map(
+        (m, i) => `
+          <button type="button" class="map-search-hit-btn" data-mhit-idx="${i}">
+            <span>${m.badge} ${esc(m.z.name)}</span>
+            <span class="map-search-hit-sub">${esc(m.scope === 'oblast' ? (m.z.raionName || 'Область') : 'м. Харків')}</span>
+          </button>
+        `
+      )
+      .join('');
+
+    host.querySelectorAll('[data-mhit-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const picked = matches[Number(btn.dataset.mhitIdx)];
+        if (!picked) return;
+        const inp = $('#map-zone-search');
+        if (inp) inp.value = picked.z.short || picked.z.name;
+        host.classList.add('hidden');
+        jumpToMapZone(picked.scope, picked.z.id, picked.kind);
+      });
+    });
+  }
+
   function renderSearch() {
     const meta = state.addressMeta;
     if (meta) {
@@ -1201,6 +1331,9 @@
     const inlineHouse = !explicitHouse ? allTokens.find((t) => /^\d+[а-яіїєґa-z]?$/i.test(t)) || '' : '';
     const houseQuery = explicitHouse || inlineHouse;
     const streetTokens = allTokens.filter((t) => !/^\d+[а-яіїєґa-z]?$/i.test(t) && !STOP_WORDS.has(t));
+
+    // Also match across all 59 Kharkiv Oblast settlements + 7 Raions!
+    const oblastMatches = streetTokens.length ? findMatchingOblastZones(state.searchQuery) : [];
 
     const streetFiltered = state.addresses.filter((e) => {
       if (state.searchFilter !== 'all' && e.src !== state.searchFilter) return false;
@@ -1221,34 +1354,76 @@
     const stats = $('#search-stats');
     const results = $('#search-results');
 
+    const totalHits = oblastMatches.length + filtered.length;
     if (!streetTokens.length && !houseQuery) {
-      stats.textContent = `Показано 25 із ${filtered.length} записів. Введіть вулицю або населений пункт, а номер будинку — у сусіднє вікно.`;
+      stats.textContent = `Показано 25 із ${filtered.length} записів (+ 59 міст і НП області). Введіть вулицю або НП (напр. Дергачі, Чугуїв, Ч. Лозова).`;
     } else if (hasExactHouse) {
-      stats.innerHTML = `🎯 <strong>Знайдено точний збіг із будинком №${esc(houseQuery)}</strong>: ${filtered.length} зап.`;
+      stats.innerHTML = `🎯 <strong>Знайдено точний збіг із будинком №${esc(houseQuery)}</strong>: ${filtered.length} зап.${oblastMatches.length ? ` · + ${oblastMatches.length} НП області` : ''}`;
     } else if (houseQuery && streetFiltered.length) {
       stats.innerHTML = `💡 Будинку <strong>№${esc(houseQuery)}</strong> у PDF немає — показано всі записи для цієї вулиці (${filtered.length} зап.):`;
     } else {
-      stats.textContent = `Знайдено збігів: ${filtered.length}${filtered.length > 60 ? ' (показано перші 60)' : ''}`;
+      stats.textContent = `Знайдено збігів: ${totalHits}${oblastMatches.length ? ` (НП області: ${oblastMatches.length}, у PDF: ${filtered.length})` : ''}${filtered.length > 60 ? ' · показано перші 60' : ''}`;
     }
 
     const slice = filtered.slice(0, streetTokens.length || houseQuery ? 60 : 25);
-    if (!slice.length) {
+    if (!slice.length && !oblastMatches.length) {
       results.innerHTML = `
         <div class="empty-state">
           <div class="empty-state-icon">🤷</div>
-          <h3>За запитом «${esc(highlightQuery)}» у PDF-довідниках нічого не знайдено</h3>
+          <h3>За запитом «${esc(highlightQuery)}» у довідниках нічого не знайдено</h3>
           <p class="muted" style="max-width:500px">
-            Спробуйте ввести лише основну частину назви вулиці (наприклад, <code>Широнінц</code>, <code>Сумськ</code>, <code>Науки</code>) або перевірте точний будинок на сайті «Харківобленерго» чи Alerts.Energy.
+            Спробуйте ввести лише основну частину назви (наприклад, <code>Дергач</code>, <code>Чугуїв</code>, <code>Широнінц</code>, <code>Сумськ</code>) або перевірте точний будинок на сайті «Харківобленерго» чи Alerts.Energy.
           </p>
-          <a href="https://www.oblenergo.kharkiv.ua/uk/gaoinfo" target="_blank" rel="noopener" class="btn btn-primary btn-sm">
-            🌐 Перевірити будинок на oblenergo.kharkiv.ua
-          </a>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
+            <a href="https://alerts.energy/find-queue" target="_blank" rel="noopener" class="btn btn-primary btn-sm">
+              ⚡ Пошук по області (Alerts.Energy) ↗
+            </a>
+            <a href="https://www.oblenergo.kharkiv.ua/uk/gaoinfo" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">
+              🌐 Перевірити на oblenergo.kharkiv.ua ↗
+            </a>
+          </div>
         </div>
       `;
       return;
     }
 
-    results.innerHTML = slice
+    const oblastHtml = oblastMatches
+      .slice(0, 6)
+      .map(({ kind, zone }, oIdx) => {
+        const topQs = (zone.queues || []).slice(0, 4);
+        const qBtns = topQs
+          .map((qObj) => `<button class="btn btn-secondary btn-sm" data-add-oblast="${oIdx}" data-q="${esc(qObj.q)}">⭐ ${esc(qObj.q)} (${qObj.pct}%)</button>`)
+          .join('');
+        const sampleLine = (zone.samples || [])[0]
+          ? `<div class="muted" style="font-size:0.8rem;margin-top:4px">Приклад із довідника: ${esc(zone.samples[0])}</div>`
+          : `<div class="muted" style="font-size:0.8rem;margin-top:4px">Орієнтовні черги за громадою/районом — точну вулицю можна перевірити на Alerts.Energy</div>`;
+        return `
+          <div class="result-card">
+            <div class="result-main">
+              <div class="result-meta">
+                <span class="source-tag oblast">🌍 Харківська область</span>
+                <strong>${highlightMatch(zone.name, highlightQuery)}</strong>
+                <span class="muted">${esc(zone.area)}</span>
+              </div>
+              <div class="result-address">
+                Основні черги: ${topQs.map((x) => `<strong>${esc(x.q)}</strong> (${x.pct}%)`).join(', ') || 'уточніть за адресою'}
+              </div>
+              ${sampleLine}
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+                <button type="button" class="btn btn-primary btn-sm" data-jump-oblast="${oIdx}">🗺️ Показати на карті</button>
+                ${zone.alertsUrl ? `<a href="${esc(zone.alertsUrl)}" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">🌐 Alerts.Energy ↗</a>` : ''}
+                <a href="https://alerts.energy/find-queue" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">🔎 Вулиця й будинок ↗</a>
+              </div>
+            </div>
+            <div class="result-actions">
+              <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">${qBtns}</div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    const pdfHtml = slice
       .map((item, idx) => {
         const isOfficial = item.src === 'official_26_27';
         const tagHtml = isOfficial
@@ -1271,7 +1446,7 @@
             <div class="result-main">
               <div class="result-meta">
                 ${tagHtml}
-                <strong>${esc(item.s)}</strong>
+                <strong>${highlightMatch(item.s, highlightQuery)}</strong>
                 <span class="muted">стор. ${item.p}</span>
               </div>
               <div class="result-address">${highlightMatch(item.a, highlightQuery)}</div>
@@ -1284,6 +1459,34 @@
         `;
       })
       .join('');
+
+    results.innerHTML = oblastHtml + pdfHtml;
+
+    results.querySelectorAll('[data-jump-oblast]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const hit = oblastMatches[Number(btn.dataset.jumpOblast)];
+        if (hit) jumpToMapZone('oblast', hit.zone.id, hit.kind);
+      });
+    });
+
+    results.querySelectorAll('[data-add-oblast]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (state.favorites.length >= MAX_FAVORITES) {
+          showToast(`Ліміт ${MAX_FAVORITES} обраних адрес досягнуто. Видаліть одну адресу у вкладці «Мої адреси».`);
+          return;
+        }
+        const hit = oblastMatches[Number(btn.dataset.addOblast)];
+        const q = btn.dataset.q;
+        if (!hit) return;
+        openFavModal({
+          emoji: '📍',
+          name: (hit.zone.short || hit.zone.name).slice(0, 36),
+          address: combineAddressAndHouse(hit.zone.name, houseQuery),
+          queue: q,
+          isNew: true,
+        });
+      });
+    });
 
     results.querySelectorAll('[data-add-idx]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -2358,6 +2561,30 @@
 
     const streetMatches = state.addresses.filter((e) => streetTokens.every((t) => e._norm.includes(t)));
     if (!streetMatches.length) {
+      // Fallback: check our 59 Kharkiv Oblast settlements + 7 Raions directory!
+      const oblastHits = findMatchingOblastZones(trimmed);
+      if (oblastHits.length) {
+        const z = oblastHits[0].zone;
+        const ranked = (z.queues || []).slice(0, 4).map((qObj, idx) => ({
+          key: qObj.q,
+          isExactSubqueue: qObj.q.includes('.'),
+          subqueues: qObj.q.includes('.') ? [qObj.q] : [`${qObj.q}.1`, `${qObj.q}.2`],
+          count: qObj.hits || 1,
+          weight: qObj.pct || 1,
+          officialCount: z.isEstimated ? 0 : 1,
+          samples: [{ s: `🌍 ${z.name}`, a: `${z.area}${z.samples?.[0] ? ' · ' + z.samples[0] : ' (орієнтовні черги громади)'}`, src: 'official_26_27' }],
+          rank: idx + 1,
+          pct: qObj.pct || 0,
+        }));
+        return {
+          found: oblastHits.length,
+          totalStreetFound: oblastHits.length,
+          exactHouse: false,
+          houseQuery,
+          rawQuery: [trimmed, houseQuery || ''].filter(Boolean).join(' '),
+          ranked,
+        };
+      }
       return { found: 0, exactHouse: false, houseQuery, ranked: [] };
     }
 
@@ -3017,6 +3244,18 @@
     $('#btn-toggle-1562')?.addEventListener('click', () => {
       state.show1562OnMap = !state.show1562OnMap;
       renderMapTab(false);
+    });
+
+    // Instant Town / District search under the map (searches both Kharkiv & all 59 Oblast towns!)
+    $('#map-zone-search')?.addEventListener('input', (e) => {
+      renderMapZoneSearch(e.target.value);
+    });
+    $('#map-zone-search')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const firstBtn = $('#map-zone-search-hits .map-search-hit-btn');
+        if (firstBtn) firstBtn.click();
+      }
     });
 
     // Compact zone picker dropdown & show-all checkbox under the map
